@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>bake</title>
+<script type="importmap">{"imports":{"three":"./three/three.module.js"}}</script></head>
+<body><pre id="log">working</pre>
+<script type="module">
+import { paintBodyAtlas, paintLivery, LIVERIES, TEX_W, TEX_H, ATLAS } from "./out/carModel.js";
+const log = (m) => (document.getElementById("log").textContent += "\n" + m);
+async function save(canvas, name) {
+  const blob = await new Promise((r) => canvas.toBlob(r, "image/png"));
+  const res = await fetch("/save?name=" + name, { method: "POST", body: blob });
+  log(name + " " + res.status + " " + blob.size);
+}
+try {
+  for (const id of ["blaze"]) {
+    const atlas = document.createElement("canvas"); atlas.width = ATLAS; atlas.height = ATLAS;
+    paintBodyAtlas(atlas, LIVERIES[id]);
+    await save(atlas, `body_atlas_${id}.png`);
+    const liv = document.createElement("canvas"); liv.width = TEX_W; liv.height = TEX_H;
+    paintLivery(liv, LIVERIES[id]);
+    await save(liv, `body_livery_${id}.png`);
+  }
+  log("done");
+} catch (e) { log("ERR " + e.stack); }
+</script></body></html>

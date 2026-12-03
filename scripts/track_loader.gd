@@ -1,0 +1,114 @@
+## Reads track JSON in any of the shapes the designer's data comes in:
+##   - a single track: {name?, trackLength, trackWidth, rostrum, directionArrow,
+##     pieces | placedPieces}   (placedPieces is the Firestore field name)
+##   - a list of tracks, or {tracks: [...]}
+##   - Firestore REST documents ({fields: {...}}) or a runQuery response
+##     ([{document: {...}}, ...]), as written by tools/export_tracks_console.js
+## Returns an Array of normalised track Dictionaries.
+extends RefCounted
+
+
+static func load_file(path: String) -> Array:
+	var text := FileAccess.get_file_as_string(path)
+	if text == "":
+		push_warning("Could not read %s" % path)
+		return []
+	var data = JSON.parse_string(text)
+	if data == null:
+		push_warning("Not valid JSON: %s" % path)
+		return []
+	var out: Array = []
+	_collect(data, out)
+	return out
+
+
+static func _collect(data, out: Array) -> void:
+	if data is Array:
+		for item in data:
+			_collect(item, out)
+		return
+	if not (data is Dictionary):
+		return
+	if data.has("document"):
+		_collect(data.document, out)
+		return
+	if data.has("fields") and data.fields is Dictionary:
+		var plain := _from_firestore({"mapValue": {"fields": data.fields}}) as Dictionary
+		if data.has("name") and not plain.has("id"):
+			plain["id"] = str(data.name).get_file()
+		_collect(plain, out)
+		return
+	if data.has("tracks") and data.tracks is Array:
+		_collect(data.tracks, out)
+		return
+	if data.has("pieces") or data.has("placedPieces"):
+		var t = normalise(data)
+		if t != null:
+			out.append(t)
+
+
+static func normalise(data: Dictionary):
+	var pieces = data.get("pieces", data.get("placedPieces", []))
+	if not (pieces is Array):
+		return null
+	var clean: Array = []
+	for p in pieces:
+		if not (p is Dictionary):
+			continue
+		var type := str(p.get("type", ""))
+		if type not in ["straight", "oval", "yellow-marker", "red-marker"]:
+			continue
+		clean.append({
+			"type": type,
+			"length": float(p.get("length", 0.0)),
+			"x": float(p.get("x", 0.0)),
+			"y": float(p.get("y", 0.0)),
+			"rotation": float(p.get("rotation", 0.0)),
+		})
+	var arrow = data.get("directionArrow", null)
+	if arrow is Dictionary:
+		arrow = {"x": float(arrow.get("x", 50.0)), "y": float(arrow.get("y", 50.0)), "rotation": float(arrow.get("rotation", 0.0))}
+	else:
+		arrow = null
+	var rostrum := str(data.get("rostrum", "bottom"))
+	if rostrum not in ["top", "bottom", "left", "right"]:
+		rostrum = "bottom"
+	return {
+		"name": str(data.get("name", "")) if data.get("name") != null else "",
+		# Same limits as the designer (safeLength / safeWidth).
+		"trackLength": clampf(float(data.get("trackLength", 1.0)) if data.get("trackLength") != null else 1.0, 1.0, 50.0),
+		"trackWidth": clampf(float(data.get("trackWidth", 1.0)) if data.get("trackWidth") != null else 1.0, 1.0, 50.0),
+		"rostrum": rostrum,
+		"directionArrow": arrow,
+		"pieces": clean,
+	}
+
+
+## Firestore REST typed value → plain value.
+static func _from_firestore(v):
+	if not (v is Dictionary):
+		return v
+	if v.has("mapValue"):
+		var out := {}
+		var fields: Dictionary = v.mapValue.get("fields", {})
+		for k in fields:
+			out[k] = _from_firestore(fields[k])
+		return out
+	if v.has("arrayValue"):
+		var arr: Array = []
+		for item in v.arrayValue.get("values", []):
+			arr.append(_from_firestore(item))
+		return arr
+	if v.has("stringValue"):
+		return v.stringValue
+	if v.has("doubleValue"):
+		return float(v.doubleValue)
+	if v.has("integerValue"):
+		return float(v.integerValue)
+	if v.has("booleanValue"):
+		return v.booleanValue
+	if v.has("nullValue"):
+		return null
+	if v.has("timestampValue"):
+		return v.timestampValue
+	return null

@@ -1,0 +1,782 @@
+## The drive sim: port of the simulation loop, input, cameras and lap timing
+## in components/drive/TrackDriveSim.tsx (no online rooms, setup sheet,
+## timing board or VR menu in this prototype).
+extends Node3D
+
+const TrackGeometry = preload("res://scripts/track_geometry.gd")
+const TrackColliders = preload("res://scripts/track_colliders.gd")
+const CarPhysics = preload("res://scripts/car_physics.gd")
+const CarSetup = preload("res://scripts/car_setup.gd")
+const LaneLine = preload("res://scripts/lane_line.gd")
+const HallBuilder = preload("res://scripts/hall_builder.gd")
+const CarVisual = preload("res://scripts/car_visual.gd")
+const TrackLoader = preload("res://scripts/track_loader.gd")
+
+const PHYSICS_DT := 1.0 / 500.0
+const ROSTRUM_HEIGHT := HallBuilder.ROSTRUM_HEIGHT
+## Driver eye height above the rostrum deck: at least 40 cm over the rail.
+const EYE_MIN := 1.5 # max(1.5, rail height 1.0 + 0.4)
+const EYE_MAX := 2.0
+const DESKTOP_CAMERAS := ["rostrum", "chase", "onboard", "top"]
+const VR_CAMERAS := ["rostrum", "chase", "onboard"]
+const CAMERA_LABELS := {"rostrum": "Rostrum", "chase": "Chase", "onboard": "Onboard", "top": "Top"}
+
+# Scene -----------------------------------------------------------------------
+var world: Node3D
+var sun: DirectionalLight3D
+var env: Environment
+var probe: ReflectionProbe
+var desk_cam: Camera3D
+var origin: XROrigin3D
+var xr_cam: XRCamera3D
+var left_ctrl: XRController3D
+var right_ctrl: XRController3D
+var vr_hud: Label3D
+var rostrum_board: Label3D
+var hud: Label
+var toast_label: Label
+var help_label: Label
+var car_visual: CarVisual
+
+var xr_interface: XRInterface
+var in_vr := false
+
+# Track -----------------------------------------------------------------------
+var tracks: Array = []
+var track_index := 0
+var track_path := ""
+var track_length := 10.0
+var track_width := 6.0
+var rostrum_side := "bottom"
+var built: TrackGeometry.Built
+var colliders: TrackColliders
+var field: LaneLine
+var field_thread: Thread
+var placement := {}
+
+# Simulation ------------------------------------------------------------------
+var setup := CarSetup.default_setup()
+var derived: CarSetup.Derived = CarSetup.derive(setup)
+var speed_class := "club"
+var car: CarPhysics.State
+var sim_time := 0.0
+var accumulator := 0.0
+var prev_x := 0.0
+var prev_y := 0.0
+var prev_heading := 0.0
+var view_x := 0.0
+var view_y := 0.0
+var view_heading := 0.0
+var trail: Array = [] # [t, x, y]
+
+# Laps
+var lap_start = null
+var lap_valid := true
+var last_lap = null
+var best_lap = null
+var laps := 0
+var previous_side := 0.0
+
+# Input
+var keyboard_steer := 0.0
+var previous_buttons := {}
+var armed := {}
+
+# Cameras
+var camera_mode := "rostrum"
+var cam_initialised := false
+var cam_position := Vector3.ZERO
+var cam_look := Vector3.ZERO
+var rig_yaw := 0.0
+var rostrum_eye := Vector3.ZERO
+
+var hud_timer := 0.0
+var toast_timer := 0.0
+var file_dialog: FileDialog
+var autopilot := false
+
+
+func _ready() -> void:
+	_build_scene_graph()
+	_start_xr()
+	var args := _args()
+	setup = CarSetup.normalise(_read_json(args.get("setup", ""))) if args.has("setup") else CarSetup.default_setup()
+	derived = CarSetup.derive(setup)
+	if args.has("class") and CarPhysics.SPEED_CLASSES.has(args["class"]):
+		speed_class = args["class"]
+	var path: String = args.get("track", "res://tracks/sample.json")
+	_open_track_file(path, int(args.get("index", "0")))
+	if args.has("camera") and args["camera"] in DESKTOP_CAMERAS:
+		camera_mode = args["camera"]
+	if args.has("screenshot"):
+		_take_screenshot(args["screenshot"], float(args.get("drive", "0")))
+
+
+## Development aid: --screenshot=file.png [--drive=seconds] [--camera=chase]
+## drives forward (with a little steer) for the given time, saves a frame and quits.
+func _take_screenshot(file: String, drive_seconds: float) -> void:
+	if drive_seconds > 0.0:
+		autopilot = true
+		await get_tree().create_timer(drive_seconds).timeout
+		autopilot = false
+	for i in 30:
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(file)
+	print("Saved ", file)
+	get_tree().quit()
+
+
+func _exit_tree() -> void:
+	_join_field_thread()
+
+
+func _args() -> Dictionary:
+	var out := {}
+	for a: String in OS.get_cmdline_args() + OS.get_cmdline_user_args():
+		if a.begins_with("--") and a.contains("="):
+			var kv := a.substr(2).split("=", true, 1)
+			out[kv[0]] = kv[1]
+		elif a == "--desktop":
+			out["desktop"] = "1"
+	return out
+
+
+func _read_json(path: String):
+	if path == "":
+		return null
+	var text := FileAccess.get_file_as_string(path)
+	if text == "":
+		return null
+	return JSON.parse_string(text)
+
+
+# --- Scene graph and rendering ------------------------------------------------
+
+func _build_scene_graph() -> void:
+	env = Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color8(0xc9, 0xcc, 0xd0)
+	# Soft hall fill, like the web sim's hemisphere light.
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color8(0xf4, 0xf1, 0xea)
+	sky_mat.sky_horizon_color = Color8(0xb5, 0xab, 0x9a)
+	sky_mat.ground_horizon_color = Color8(0xb5, 0xab, 0x9a)
+	sky_mat.ground_bottom_color = Color8(0x6b, 0x5a, 0x44)
+	sky.sky_material = sky_mat
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.8
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	var tonemappers := ClassDB.class_get_enum_constants("Environment", "ToneMapper")
+	env.set("tonemap_mode", ClassDB.class_get_integer_constant("Environment", "TONE_MAPPER_AGX") if "TONE_MAPPER_AGX" in tonemappers else int(Environment.TONE_MAPPER_FILMIC))
+	env.tonemap_exposure = 1.15
+	env.ssao_enabled = true
+	env.ssao_radius = 0.6
+	env.ssao_intensity = 1.5
+	env.glow_enabled = true
+	env.glow_intensity = 0.25
+	env.glow_hdr_threshold = 1.5
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+
+	sun = DirectionalLight3D.new()
+	sun.light_color = Color8(0xff, 0xf6, 0xea)
+	sun.light_energy = 1.1
+	sun.shadow_enabled = true
+	sun.shadow_blur = 1.5
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	add_child(sun)
+
+	desk_cam = Camera3D.new()
+	desk_cam.near = 0.02
+	desk_cam.far = 300.0
+	desk_cam.fov = 55.0
+	add_child(desk_cam)
+	desk_cam.current = true
+
+	origin = XROrigin3D.new()
+	add_child(origin)
+	xr_cam = XRCamera3D.new()
+	xr_cam.near = 0.02
+	xr_cam.far = 300.0
+	origin.add_child(xr_cam)
+	left_ctrl = XRController3D.new()
+	left_ctrl.tracker = &"left_hand"
+	origin.add_child(left_ctrl)
+	right_ctrl = XRController3D.new()
+	right_ctrl.tracker = &"right_hand"
+	origin.add_child(right_ctrl)
+	vr_hud = Label3D.new()
+	vr_hud.font_size = 48
+	vr_hud.pixel_size = 0.0008
+	vr_hud.outline_size = 8
+	vr_hud.no_depth_test = true
+	vr_hud.visible = false
+	origin.add_child(vr_hud)
+
+	rostrum_board = Label3D.new()
+	rostrum_board.font_size = 64
+	rostrum_board.pixel_size = 0.0012
+	rostrum_board.outline_size = 10
+	rostrum_board.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	rostrum_board.visible = false
+	add_child(rostrum_board)
+
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	hud = Label.new()
+	hud.position = Vector2(16, 12)
+	hud.add_theme_font_size_override("font_size", 20)
+	hud.add_theme_color_override("font_outline_color", Color.BLACK)
+	hud.add_theme_constant_override("outline_size", 6)
+	layer.add_child(hud)
+	toast_label = Label.new()
+	toast_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	toast_label.offset_top = 60
+	toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	toast_label.add_theme_font_size_override("font_size", 32)
+	toast_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	toast_label.add_theme_constant_override("outline_size", 8)
+	layer.add_child(toast_label)
+	help_label = Label.new()
+	help_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	help_label.offset_left = 16
+	help_label.offset_top = -100
+	help_label.offset_bottom = -10
+	help_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	help_label.add_theme_font_size_override("font_size", 15)
+	help_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	help_label.add_theme_constant_override("outline_size", 5)
+	help_label.text = "W/↑ throttle · S/↓ brake · A D/← → steer · Space marshal · R reset · C camera\n" \
+		+ "1/2/3 speed class · O open track JSON · PgUp/PgDn next track in file · G toggle SDFGI · H hide help · Esc quit\n" \
+		+ "Gamepad: RT throttle, LT brake, left stick steer, B reset, Y camera\n" \
+		+ "VR: right trigger throttle, left trigger brake, stick steer, A/X reset, B camera, Y recentre"
+	layer.add_child(help_label)
+
+
+func _start_xr() -> void:
+	if _args().has("desktop"):
+		return
+	xr_interface = XRServer.find_interface("OpenXR")
+	if xr_interface != null and xr_interface.is_initialized():
+		in_vr = true
+		# The headset paces frames; the window's vsync would only get in the way.
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		get_viewport().use_xr = true
+		xr_cam.current = true
+		if xr_interface.has_signal("session_begun"):
+			xr_interface.connect("session_begun", _recentre)
+		if xr_interface.has_signal("pose_recentered"):
+			xr_interface.connect("pose_recentered", _recentre)
+		print("OpenXR started")
+	else:
+		print("OpenXR not available: desktop mode")
+
+
+func _recentre() -> void:
+	# Like WebXR's local-floor space: the player's current spot and facing are
+	# the origin, the floor stays at the floor.
+	XRServer.center_on_hmd(XRServer.RESET_BUT_KEEP_TILT, true)
+	cam_initialised = false
+
+
+# --- Tracks ---------------------------------------------------------------------
+
+func _open_track_file(path: String, index := 0) -> void:
+	var list := TrackLoader.load_file(path)
+	if list.is_empty():
+		_toast("No track in %s" % path.get_file())
+		if tracks.is_empty():
+			list = TrackLoader.load_file("res://tracks/sample.json")
+		else:
+			return
+	tracks = list
+	track_path = path
+	track_index = clampi(index, 0, tracks.size() - 1)
+	_build_world(tracks[track_index])
+
+
+func _build_world(track: Dictionary) -> void:
+	_join_field_thread()
+	if world != null:
+		world.queue_free()
+	world = Node3D.new()
+	world.name = "World"
+	add_child(world)
+
+	track_length = track.trackLength
+	track_width = track.trackWidth
+	rostrum_side = track.rostrum
+	built = TrackGeometry.build_track(track.pieces, track_length, track_width, track.directionArrow)
+	colliders = TrackColliders.new(built.segments, built.circles)
+
+	# Distance to the nearest barrier everywhere, for the marshal (on a thread).
+	field = LaneLine.new()
+	field_thread = Thread.new()
+	field_thread.start(field.build.bind(built.segments, built.circles, track_length, track_width))
+
+	var banner: String = track.name.strip_edges().to_upper() if track.name.strip_edges() != "" else "RC TRACK SIM"
+	var builder := HallBuilder.new()
+	builder.build(world, built, track_length, track_width, rostrum_side, banner)
+	placement = builder.rostrum
+	var hb: Dictionary = builder.bounds
+
+	# Overhead key light for shadows, as in the web sim.
+	var span := maxf(track_length, track_width)
+	var light_pos := Vector3(track_length / 2 + span * 0.12, 12, track_width / 2 + span * 0.18)
+	sun.transform = Transform3D.IDENTITY
+	sun.position = light_pos
+	sun.look_at(Vector3(track_length / 2, 0, track_width / 2), Vector3(0, 0, -1))
+	sun.directional_shadow_max_distance = span * 1.5 + 12.0
+
+	# Reflections and ambient light from the hall itself.
+	probe = ReflectionProbe.new()
+	var hall_w: float = hb.maxX - hb.minX
+	var hall_d: float = hb.maxZ - hb.minZ
+	probe.size = Vector3(hall_w, HallBuilder.HALL_HEIGHT, hall_d)
+	probe.position = Vector3((hb.minX + hb.maxX) / 2, HallBuilder.HALL_HEIGHT / 2, (hb.minZ + hb.maxZ) / 2)
+	probe.origin_offset = Vector3(0, 1.2 - HallBuilder.HALL_HEIGHT / 2, 0)
+	probe.box_projection = true
+	probe.interior = true
+	probe.intensity = 1.3
+	probe.update_mode = ReflectionProbe.UPDATE_ONCE
+	world.add_child(probe)
+
+	car_visual = CarVisual.new()
+	world.add_child(car_visual)
+
+	var f: float = placement.facing
+	rostrum_eye = Vector3(placement.x + cos(f) * 0.45, ROSTRUM_HEIGHT + 1.7, placement.y + sin(f) * 0.45)
+	# A small lap readout above the rail for VR on the rostrum (the web sim
+	# uses its LED timing board, which isn't ported yet).
+	var right := Vector2(-sin(f), cos(f))
+	rostrum_board.position = Vector3(placement.x + cos(f) * 1.1 - right.x * 0.6, ROSTRUM_HEIGHT + 1.45,
+		placement.y + sin(f) * 1.1 - right.y * 0.6)
+
+	laps = 0
+	last_lap = null
+	best_lap = null
+	_reset_car()
+	_toast(track.name if track.name != "" else track_path.get_file())
+
+
+func _join_field_thread() -> void:
+	if field_thread != null and field_thread.is_started():
+		field_thread.wait_to_finish()
+	field_thread = null
+
+
+# --- Car ------------------------------------------------------------------------
+
+func _reset_car() -> void:
+	car = CarPhysics.create_state(built.start_x, built.start_y, built.start_heading)
+	prev_x = car.x
+	prev_y = car.y
+	prev_heading = car.heading
+	lap_start = null
+	lap_valid = true
+	trail.clear()
+	previous_side = _line_side(car.x, car.y) if built.has_start_line else 0.0
+	cam_initialised = false
+
+
+func _marshal() -> void:
+	_join_field_thread() # the distance field must be finished
+	var travel = null
+	for p in trail:
+		if sim_time - p[0] <= 1.5:
+			travel = [car.x - p[1], car.y - p[2]]
+			break
+	var pose := field.marshal_pose(car.x, car.y, car.heading, travel)
+	car = CarPhysics.create_state(pose.x, pose.y, pose.heading)
+	trail.clear()
+	# Being put back on the track doesn't count as crossing the line.
+	if built.has_start_line:
+		previous_side = _line_side(car.x, car.y)
+	cam_initialised = false
+	_toast("Marshal")
+
+
+func _cycle_camera() -> void:
+	var list: Array = VR_CAMERAS if in_vr else DESKTOP_CAMERAS
+	var i := list.find(camera_mode)
+	camera_mode = list[(i + 1) % list.size()]
+	cam_initialised = false
+	_toast(CAMERA_LABELS[camera_mode])
+
+
+# --- Main loop --------------------------------------------------------------------
+
+func _process(delta: float) -> void:
+	if built == null or car == null:
+		return
+	var dt := minf(0.05, maxf(0.0, delta))
+	var input := _read_input(dt)
+
+	car.impact = 0.0
+	accumulator += dt
+	while accumulator >= PHYSICS_DT:
+		prev_x = car.x
+		prev_y = car.y
+		prev_heading = car.heading
+		CarPhysics.step_car(car, input[0], input[1], input[2], speed_class, PHYSICS_DT, colliders, derived)
+		sim_time += PHYSICS_DT
+		_update_laps()
+		accumulator -= PHYSICS_DT
+	if trail.is_empty() or sim_time - trail[trail.size() - 1][0] >= 0.05:
+		trail.append([sim_time, car.x, car.y])
+	while not trail.is_empty() and sim_time - trail[0][0] > 2.0:
+		trail.pop_front()
+
+	# Where the car is drawn: between the last two physics steps, matching the
+	# moment the frame is shown.
+	var alpha := accumulator / PHYSICS_DT
+	var jumped := Vector2(car.x - prev_x, car.y - prev_y).length() > 0.1 # reset/marshal
+	view_x = car.x if jumped else prev_x + (car.x - prev_x) * alpha
+	view_y = car.y if jumped else prev_y + (car.y - prev_y) * alpha
+	view_heading = car.heading if jumped else prev_heading + (car.heading - prev_heading) * alpha
+	if car_visual != null:
+		car_visual.position = Vector3(view_x, 0, view_y)
+		# A touch of body roll for feel (about the car's own long axis here).
+		var lateral_g := car.yawRate * car.forwardSpeed
+		car_visual.rotation = Vector3(clampf(lateral_g * 0.004, -0.06, 0.06), -view_heading, 0)
+		car_visual.pose_wheels(car.steer, car.wheelSpin)
+
+	_update_camera(dt)
+
+	hud_timer += dt
+	if hud_timer > 0.1:
+		hud_timer = 0.0
+		_update_hud()
+	if toast_timer > 0.0:
+		toast_timer -= delta
+		if toast_timer <= 0.0:
+			toast_label.text = ""
+
+
+# --- Input -------------------------------------------------------------------------
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.physical_keycode:
+			KEY_R:
+				_reset_car()
+				_toast("Reset")
+			KEY_C:
+				_cycle_camera()
+			KEY_SPACE:
+				_marshal()
+			KEY_1:
+				_set_class("beginner")
+			KEY_2:
+				_set_class("club")
+			KEY_3:
+				_set_class("modified")
+			KEY_O:
+				_open_dialog()
+			KEY_PAGEDOWN:
+				_next_track(1)
+			KEY_PAGEUP:
+				_next_track(-1)
+			KEY_G:
+				env.sdfgi_enabled = not env.sdfgi_enabled
+				_toast("SDFGI " + ("on" if env.sdfgi_enabled else "off"))
+			KEY_H:
+				help_label.visible = not help_label.visible
+			KEY_ESCAPE:
+				get_tree().quit()
+
+
+func _set_class(c: String) -> void:
+	speed_class = c
+	_toast(CarPhysics.SPEED_CLASSES[c].label)
+
+
+func _next_track(step: int) -> void:
+	if tracks.size() < 2:
+		_toast("Only one track in this file")
+		return
+	track_index = (track_index + step + tracks.size()) % tracks.size()
+	_build_world(tracks[track_index])
+
+
+func _open_dialog() -> void:
+	if file_dialog == null:
+		file_dialog = FileDialog.new()
+		file_dialog.access = FileDialog.ACCESS_FILESYSTEM
+		file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+		file_dialog.filters = PackedStringArray(["*.json ; Track JSON"])
+		file_dialog.use_native_dialog = true
+		file_dialog.file_selected.connect(func(p: String) -> void: _open_track_file(p, 0))
+		add_child(file_dialog)
+	file_dialog.popup_centered_ratio(0.6)
+
+
+func _key(k: Key) -> bool:
+	return Input.is_physical_key_pressed(k)
+
+
+func _edge(id: String, pressed: bool) -> bool:
+	var was: bool = previous_buttons.get(id, false)
+	previous_buttons[id] = pressed
+	return pressed and not was
+
+
+func _deadzone(value: float, dz := 0.08) -> float:
+	return 0.0 if absf(value) < dz else signf(value) * ((absf(value) - dz) / (1.0 - dz))
+
+
+## A gamepad or VR controller only counts once it has been seen at rest, so a
+## stuck trigger or drifting stick can't drive the car by itself.
+func _arm(key: String, at_rest: bool) -> bool:
+	if at_rest:
+		armed[key] = true
+	return armed.has(key)
+
+
+## Returns [throttle, brake, steer].
+func _read_input(dt: float) -> Array:
+	if file_dialog != null and file_dialog.visible:
+		return [0.0, 0.0, 0.0]
+	# Keyboard (steering ramps in like a servo rather than snapping).
+	var left := _key(KEY_LEFT) or _key(KEY_A)
+	var right := _key(KEY_RIGHT) or _key(KEY_D)
+	var target := (1.0 if right else 0.0) - (1.0 if left else 0.0)
+	var rate := 7.0 if target == 0.0 else 4.0
+	keyboard_steer += clampf(target - keyboard_steer, -rate * dt, rate * dt)
+	var throttle := 1.0 if (_key(KEY_UP) or _key(KEY_W)) else 0.0
+	var brake := 1.0 if (_key(KEY_DOWN) or _key(KEY_S)) else 0.0
+	var steer := keyboard_steer
+	if autopilot:
+		throttle = 0.6
+		steer = 0.15
+
+	# Gamepads with a known (standard) mapping.
+	for id in Input.get_connected_joypads():
+		if not Input.is_joy_known(id):
+			continue
+		var rt := Input.get_joy_axis(id, JOY_AXIS_TRIGGER_RIGHT)
+		var lt := Input.get_joy_axis(id, JOY_AXIS_TRIGGER_LEFT)
+		var right_y := _deadzone(Input.get_joy_axis(id, JOY_AXIS_RIGHT_Y))
+		var left_x := _deadzone(Input.get_joy_axis(id, JOY_AXIS_LEFT_X))
+		if not _arm("pad:%d" % id, rt < 0.05 and lt < 0.05 and right_y == 0.0 and left_x == 0.0):
+			continue
+		if absf(left_x) > absf(steer):
+			steer = left_x
+		throttle = maxf(throttle, maxf(rt, maxf(0.0, -right_y)))
+		brake = maxf(brake, maxf(lt, maxf(0.0, right_y)))
+		if _edge("pad%d-reset" % id, Input.is_joy_button_pressed(id, JOY_BUTTON_B)):
+			_reset_car()
+			_toast("Reset")
+		if _edge("pad%d-camera" % id, Input.is_joy_button_pressed(id, JOY_BUTTON_Y)):
+			_cycle_camera()
+
+	# VR controllers.
+	if in_vr:
+		for ctrl in [left_ctrl, right_ctrl]:
+			var c: XRController3D = ctrl
+			if not c.get_is_active():
+				continue
+			var hand := "left" if c == left_ctrl else "right"
+			if _edge(hand + "-a", c.is_button_pressed(&"ax_button")):
+				_reset_car()
+				_toast("Reset")
+			if _edge(hand + "-b", c.is_button_pressed(&"by_button")):
+				if hand == "left":
+					_recentre()
+					_toast("Recentred")
+				else:
+					_cycle_camera()
+			var trigger := c.get_float(&"trigger")
+			var stick := c.get_vector2(&"primary")
+			var stick_x := _deadzone(stick.x, 0.12)
+			var stick_y := _deadzone(-stick.y, 0.12) # +y is down, as in WebXR
+			if not _arm("xr:" + hand, trigger < 0.05 and stick_x == 0.0 and stick_y == 0.0):
+				continue
+			if absf(stick_x) > absf(steer):
+				steer = stick_x
+			if hand == "left":
+				brake = maxf(brake, trigger)
+			else:
+				throttle = maxf(throttle, trigger)
+				# Right stick forward/back also works as throttle/brake.
+				throttle = maxf(throttle, maxf(0.0, -stick_y))
+				brake = maxf(brake, maxf(0.0, stick_y))
+	return [throttle, brake, steer]
+
+
+# --- Cameras -------------------------------------------------------------------------
+
+static func _smooth(rate: float, dt: float) -> float:
+	return 1.0 - exp(-rate * dt)
+
+
+static func _shortest_angle(from: float, to: float) -> float:
+	var d := fmod(to - from, PI * 2.0)
+	if d > PI:
+		d -= PI * 2.0
+	if d < -PI:
+		d += PI * 2.0
+	return d
+
+
+func _update_camera(dt: float) -> void:
+	var fx := cos(view_heading)
+	var fz := sin(view_heading)
+	var car_pos := Vector3(view_x, 0, view_y)
+
+	if in_vr:
+		rostrum_board.visible = camera_mode == "rostrum"
+		# The headset drives the camera; we move the origin (the player's feet).
+		if camera_mode == "chase" or camera_mode == "onboard":
+			var chase := camera_mode == "chase"
+			var rig_scale := 0.12 if chase else 0.065
+			var back := 0.55 if chase else -0.22
+			var target_yaw := -view_heading - PI / 2
+			if not cam_initialised:
+				rig_yaw = target_yaw
+				cam_initialised = true
+			var yaw_rate := 4.0 if chase else 30.0
+			rig_yaw += _shortest_angle(rig_yaw, target_yaw) * _smooth(yaw_rate, dt)
+			origin.world_scale = rig_scale
+			origin.position = Vector3(view_x - fx * back, 0, view_y - fz * back)
+			origin.rotation = Vector3(0, rig_yaw, 0)
+			vr_hud.visible = true
+			vr_hud.position = Vector3(0, 0.95, -0.75) * rig_scale
+			vr_hud.rotation = Vector3(-0.45, 0, 0)
+			vr_hud.scale = Vector3.ONE * rig_scale
+		else:
+			origin.world_scale = 1.0
+			# Keep the driver's eyes 1.5–2 m above the deck (and well above the
+			# rail) whatever their real height, or if they're sitting down.
+			var real_eye := xr_cam.position.y
+			var eye_lift := clampf(real_eye, EYE_MIN, EYE_MAX) - real_eye if real_eye > 0.2 else 0.0
+			# Stand at the front of the deck, just behind the rail, like a driver.
+			var f: float = placement.facing
+			origin.position = Vector3(placement.x + cos(f) * 0.45, ROSTRUM_HEIGHT + eye_lift, placement.y + sin(f) * 0.45)
+			origin.rotation = Vector3(0, -f - PI / 2, 0)
+			vr_hud.visible = false
+		return
+
+	rostrum_board.visible = false
+	desk_cam.cull_mask = 0xFFFFF & ~HallBuilder.ROOF_LAYER if camera_mode == "top" else 0xFFFFF
+	match camera_mode:
+		"rostrum":
+			if not cam_initialised:
+				cam_look = car_pos
+				cam_initialised = true
+			cam_look = cam_look.lerp(car_pos, _smooth(9.0, dt))
+			desk_cam.position = rostrum_eye
+			_look(desk_cam, cam_look, Vector3.UP)
+			# Gentle zoom, like a driver's eyes following the car.
+			var distance := desk_cam.position.distance_to(cam_look)
+			desk_cam.fov = clampf(rad_to_deg(2.0 * atan(2.6 / distance)), 28.0, 62.0)
+		"chase":
+			var pos := Vector3(view_x - fx * 0.85, 0.42, view_y - fz * 0.85)
+			var look := Vector3(view_x + fx * 0.6, 0.05, view_y + fz * 0.6)
+			if not cam_initialised:
+				cam_position = pos
+				cam_look = look
+				cam_initialised = true
+			cam_position = cam_position.lerp(pos, _smooth(6.0, dt))
+			cam_look = cam_look.lerp(look, _smooth(12.0, dt))
+			desk_cam.position = cam_position
+			_look(desk_cam, cam_look, Vector3.UP)
+			desk_cam.fov = 65.0
+		"onboard":
+			desk_cam.position = Vector3(view_x + fx * 0.22, 0.075, view_y + fz * 0.22)
+			_look(desk_cam, Vector3(view_x + fx * 2, 0.04, view_y + fz * 2), Vector3.UP)
+			desk_cam.fov = 80.0
+		_:
+			var size := get_viewport().get_visible_rect().size
+			var aspect := size.x / maxf(1.0, size.y)
+			var fov := 50.0
+			var half_v := deg_to_rad(fov / 2)
+			var needed := maxf((track_width + 1.5) / 2, (track_length + 1.5) / 2 / aspect)
+			desk_cam.position = Vector3(track_length / 2, needed / tan(half_v), track_width / 2 + 0.001)
+			_look(desk_cam, Vector3(track_length / 2, 0, track_width / 2), Vector3(0, 0, -1))
+			desk_cam.fov = fov
+
+
+func _look(cam: Camera3D, target: Vector3, up: Vector3) -> void:
+	if cam.position.distance_squared_to(target) > 1e-8:
+		cam.look_at(target, up)
+
+
+# --- Laps ---------------------------------------------------------------------------
+
+func _line_side(x: float, y: float) -> float:
+	return (x - built.line_cx) * built.line_dx + (y - built.line_cy) * built.line_dy
+
+
+func _within_line(x: float, y: float) -> bool:
+	var lx := built.line_bx - built.line_ax
+	var ly := built.line_by - built.line_ay
+	var len_sq := lx * lx + ly * ly
+	if len_sq < 1e-6:
+		return false
+	var t := ((x - built.line_ax) * lx + (y - built.line_ay) * ly) / len_sq
+	return t >= -0.05 and t <= 1.05
+
+
+func _update_laps() -> void:
+	if not built.has_start_line:
+		return
+	var side := _line_side(car.x, car.y)
+	if _within_line(car.x, car.y):
+		if previous_side < 0.0 and side >= 0.0:
+			if lap_start == null:
+				lap_start = sim_time
+				lap_valid = true
+			elif sim_time - lap_start > 2.0:
+				var time: float = sim_time - lap_start
+				if lap_valid:
+					laps += 1
+					last_lap = time
+					var is_best: bool = best_lap == null or time < best_lap
+					if is_best:
+						best_lap = time
+					_toast(("Best lap " if is_best else "Lap ") + _format_time(time))
+				else:
+					_toast("Lap not counted")
+				lap_start = sim_time
+				lap_valid = true
+		elif previous_side >= 0.0 and side < 0.0 and lap_start != null:
+			lap_valid = false
+	previous_side = side
+
+
+static func _format_time(seconds) -> String:
+	if seconds == null or not is_finite(seconds):
+		return "--.---"
+	var minutes := int(floor(seconds / 60.0))
+	var rest: float = seconds - minutes * 60
+	if minutes > 0:
+		return "%d:%06.3f" % [minutes, rest]
+	return "%.3f" % rest
+
+
+# --- HUD -----------------------------------------------------------------------------
+
+func _update_hud() -> void:
+	var current = null if lap_start == null else sim_time - lap_start
+	var timing := "Lap %s   Last %s   Best %s   Laps %d%s" % [
+		_format_time(current), _format_time(last_lap), _format_time(best_lap), laps,
+		"" if lap_valid else "  (cut)"]
+	if not built.has_start_line:
+		timing = "No start line (add a direction arrow in the designer for lap timing)"
+	var speed := absf(car.forwardSpeed) * 3.6
+	hud.text = "%s\n%.0f km/h   %s   %s camera%s" % [timing, speed, CarPhysics.SPEED_CLASSES[speed_class].label,
+		CAMERA_LABELS[camera_mode], "   VR" if in_vr else ""]
+	vr_hud.text = "%.0f km/h\n%s\nBest %s" % [speed, _format_time(current), _format_time(best_lap)]
+	rostrum_board.text = "%s\nLast %s\nBest %s" % [_format_time(current), _format_time(last_lap), _format_time(best_lap)]
+
+
+func _toast(message: String) -> void:
+	if toast_label == null:
+		return
+	toast_label.text = message
+	toast_timer = 1.6

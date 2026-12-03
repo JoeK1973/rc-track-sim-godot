@@ -1,0 +1,41 @@
+; Engine configuration file.
+; RC Track Sim (Godot prototype)
+
+config_version=5
+
+[application]
+
+config/name="RC Track Sim (Godot prototype)"
+config/description="Standalone desktop + OpenXR drive simulator for tracks from the RC Track Designer."
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.4", "Forward Plus")
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/vsync/vsync_mode=1
+
+[physics]
+
+common/physics_ticks_per_second=60
+common/physics_jitter_fix=0.0
+
+[rendering]
+
+anti_aliasing/quality/msaa_3d=2
+anti_aliasing/quality/screen_space_aa=0
+textures/default_filters/anisotropic_filtering_level=4
+lights_and_shadows/directional_shadow/size=8192
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
+environment/defaults/default_clear_color=Color(0.1, 0.1, 0.11, 1)
+
+[xr]
+
+openxr/enabled=true
+openxr/startup_alert=false
+openxr/form_factor=0
+openxr/view_configuration=1
+openxr/reference_space=1
+openxr/environment_blend_mode=0
+shaders/enabled=true

@@ -4,6 +4,7 @@
 extends VBoxContainer
 
 const CarPhysics = preload("res://scripts/car_physics.gd")
+const UiStyle = preload("res://scripts/ui_style.gd")
 
 ## "start" ({track, mode, minutes, speed_class}), "host" (the same, to host an
 ## online room), "prefs" (the choices, to remember), "open_file", "sign_in",
@@ -38,28 +39,28 @@ var _refresh: Button
 var _minutes: Label
 var _minutes_row: HBoxContainer
 var _start: Button
-var _title: Label
+var _top: HBoxContainer # the header
 var _mode_row: HBoxContainer
 
 
 func _ready() -> void:
-	add_theme_constant_override("separation", 10)
-	var top := _row(self)
-	_title = _label("Single player", 32, Color.WHITE)
-	_title.autowrap_mode = TextServer.AUTOWRAP_OFF
-	top.add_child(_title)
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(spacer)
-	_button("Back", func() -> void: request.emit("back", null), top)
+	add_theme_constant_override("separation", 14)
+	_top = UiStyle.header(self, "Single player", "steering-wheel", func() -> void: request.emit("back", null))
 
-	var src := _row(self)
+	# The track: where from, then the list.
+	var track_card := UiStyle.card(self, 14)
+	track_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var tc := VBoxContainer.new()
+	tc.add_theme_constant_override("separation", 10)
+	track_card.add_child(tc)
+	var src := _row(tc)
+	src.add_child(_caption("Track"))
 	for key in SOURCES:
 		var b := _button(SOURCES[key], func() -> void: _set_source(key), src)
 		b.toggle_mode = true
 		_source_buttons[key] = b
 
-	var tools := _row(self)
+	var tools := _row(tc)
 	_search = LineEdit.new()
 	_search.placeholder_text = "Search by track or creator"
 	_search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -68,19 +69,26 @@ func _ready() -> void:
 	tools.add_child(_search)
 	_open_file = _button("Open track file…", func() -> void: request.emit("open_file", null), tools)
 	_refresh = _button("Refresh", func() -> void: _fetch(prefs.source), tools)
+	_refresh.icon = UiStyle.icon("refresh")
 	_sign_in = _button("Sign in…", func() -> void: request.emit("sign_in", null), tools)
+	_sign_in.icon = UiStyle.icon("login")
 
 	_list = ItemList.new()
 	_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_list.custom_minimum_size = Vector2(0, 200)
+	_list.custom_minimum_size = Vector2(0, 160)
 	_list.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_list.item_selected.connect(func(_i: int) -> void: _update_start())
 	_list.item_activated.connect(func(_i: int) -> void: _start_pressed())
-	add_child(_list)
+	tc.add_child(_list)
 	_status = _label("", 17, DIM)
-	add_child(_status)
+	tc.add_child(_status)
 
-	var mode := _row(self)
+	# The session.
+	var session_card := UiStyle.card(self, 14)
+	var sc := VBoxContainer.new()
+	sc.add_theme_constant_override("separation", 10)
+	session_card.add_child(sc)
+	var mode := _row(sc)
 	_mode_row = mode
 	mode.add_child(_caption("Session"))
 	for m in [["open", "Open practice"], ["timed", "Timed practice"]]:
@@ -91,14 +99,15 @@ func _ready() -> void:
 	_minutes_row.add_theme_constant_override("separation", 4)
 	mode.add_child(_minutes_row)
 	_button("−", func() -> void: _step_minutes(-1), _minutes_row)
-	_minutes = _label("", 20)
+	_minutes = _label("", 22, Color.WHITE)
+	_minutes.add_theme_font_override("font", UiStyle.FONT_BOLD)
 	_minutes.custom_minimum_size = Vector2(80, 0)
 	_minutes.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_minutes.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_minutes_row.add_child(_minutes)
 	_button("+", func() -> void: _step_minutes(1), _minutes_row)
 
-	var cls := _row(self)
+	var cls := _row(sc)
 	cls.add_child(_caption("Speed class"))
 	for c in ["beginner", "club", "modified"]:
 		var b := _button(CarPhysics.SPEED_CLASSES[c].label, func() -> void: _set_pref("speed_class", c), cls)
@@ -106,12 +115,14 @@ func _ready() -> void:
 		_class_buttons[c] = b
 
 	var bottom := _row(self)
-	_button("Setup sheet…", func() -> void: request.emit("setup", null), bottom)
+	var setup := _button("Setup sheet…", func() -> void: request.emit("setup", null), bottom)
+	setup.icon = UiStyle.icon("tool")
+	setup.custom_minimum_size = Vector2(0, 56)
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bottom.add_child(gap)
-	_start = _button("Start", _start_pressed, bottom)
-	_start.custom_minimum_size = Vector2(180, 0)
+	_start = UiStyle.primary(_button("Start", _start_pressed, bottom), "player-play")
+	_start.custom_minimum_size = Vector2(240, 56)
 	refresh()
 
 
@@ -125,10 +136,8 @@ func _label(text: String, size := 20, color := Color(0.92, 0.92, 0.92)) -> Label
 
 
 func _caption(text: String) -> Label:
-	var l := _label(text, 18, DIM)
-	l.autowrap_mode = TextServer.AUTOWRAP_OFF
-	l.custom_minimum_size = Vector2(118, 0)
-	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var l := UiStyle.section(text)
+	l.custom_minimum_size = Vector2(130, 0)
 	return l
 
 
@@ -157,8 +166,9 @@ func refresh() -> void:
 		_mode_buttons[key].set_pressed_no_signal(key == prefs.mode)
 	for key in _class_buttons:
 		_class_buttons[key].set_pressed_no_signal(key == prefs.speed_class)
-	_title.text = ("Race meeting: pick the track" if meeting else "Host a room: pick the track") if host_mode else "Single player"
+	UiStyle.set_title(_top, ("Race meeting: pick the track" if meeting else "Host a room: pick the track") if host_mode else "Single player")
 	_start.text = ("Open the meeting" if meeting else "Host room") if host_mode else "Start"
+	_start.icon = UiStyle.icon("flag" if host_mode and meeting else ("users" if host_mode else "player-play"))
 	_mode_row.visible = not host_mode
 	_minutes.text = "%d min" % int(prefs.minutes)
 	_minutes_row.modulate.a = 1.0 if prefs.mode == "timed" else 0.35

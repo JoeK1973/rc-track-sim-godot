@@ -12,14 +12,14 @@ const MultiplayerPage = preload("res://scripts/multiplayer_page.gd")
 const EventPage = preload("res://scripts/event_page.gd")
 const ResultsPage = preload("res://scripts/results_page.gd")
 const Assets = preload("res://scripts/assets.gd")
+const UiStyle = preload("res://scripts/ui_style.gd")
 
-## The look: dark panels, orange accents, Rajdhani (assets/fonts, OFL) for
-## buttons and titles.
-const ACCENT := Color(1.0, 0.54, 0.12)
-const LINE := Color(1, 1, 1, 0.08)
-const DIM := Color(0.62, 0.65, 0.7)
-static var FONT_SEMIBOLD: Font = load("res://assets/fonts/Rajdhani-SemiBold.ttf")
-static var FONT_BOLD: Font = load("res://assets/fonts/Rajdhani-Bold.ttf")
+## The look (scripts/ui_style.gd): dark panels, orange accents, Rajdhani.
+const ACCENT := UiStyle.ACCENT
+const LINE := UiStyle.LINE
+const DIM := UiStyle.DIM
+static var FONT_SEMIBOLD: Font = UiStyle.FONT_SEMIBOLD
+static var FONT_BOLD: Font = UiStyle.FONT_BOLD
 
 ## Asks the main scene to do something: "resume", "reset", "marshal",
 ## "restart", "main_menu", "start" (session dict), "prefs" (single player
@@ -174,75 +174,7 @@ func _add_page(stack: Control, page_name: String, page: Control) -> void:
 
 
 func _make_theme() -> Theme:
-	var t := Theme.new()
-	t.default_font_size = 22
-	# Buttons: raised dark keys with a drop shadow; hover glows orange.
-	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color(0.135, 0.15, 0.185)
-	normal.set_corner_radius_all(10)
-	normal.set_border_width_all(1)
-	normal.border_color = LINE
-	normal.shadow_color = Color(0, 0, 0, 0.45)
-	normal.shadow_size = 6
-	normal.shadow_offset = Vector2(0, 4)
-	normal.content_margin_left = 12
-	normal.content_margin_right = 12
-	normal.content_margin_top = 8
-	normal.content_margin_bottom = 8
-	var hover := normal.duplicate()
-	hover.bg_color = Color(0.19, 0.16, 0.14)
-	hover.border_color = Color(ACCENT, 0.85)
-	hover.shadow_color = Color(ACCENT, 0.22)
-	hover.shadow_size = 10
-	hover.shadow_offset = Vector2.ZERO
-	var pressed := normal.duplicate()
-	pressed.bg_color = Color(0.85, 0.45, 0.1)
-	pressed.border_color = Color(1, 0.7, 0.4, 0.6)
-	var focus := StyleBoxFlat.new()
-	focus.draw_center = false
-	focus.set_corner_radius_all(10)
-	focus.border_color = Color(1, 0.7, 0.3)
-	focus.set_border_width_all(2)
-	var disabled := normal.duplicate()
-	disabled.bg_color = Color(0.1, 0.11, 0.13)
-	disabled.shadow_size = 0
-	t.set_stylebox("normal", "Button", normal)
-	t.set_stylebox("hover", "Button", hover)
-	t.set_stylebox("pressed", "Button", pressed)
-	t.set_stylebox("hover_pressed", "Button", pressed)
-	t.set_stylebox("focus", "Button", focus)
-	t.set_stylebox("disabled", "Button", disabled)
-	t.set_font("font", "Button", FONT_SEMIBOLD)
-	t.set_font_size("font_size", "Button", 23)
-	t.set_color("font_color", "Button", Color(0.93, 0.94, 0.96))
-	t.set_color("font_hover_color", "Button", Color.WHITE)
-	t.set_color("font_pressed_color", "Button", Color.WHITE)
-	t.set_color("font_disabled_color", "Button", Color(0.45, 0.47, 0.5))
-	t.set_color("icon_normal_color", "Button", DIM)
-	t.set_color("icon_hover_color", "Button", Color(1, 0.7, 0.3))
-	t.set_color("icon_focus_color", "Button", Color(1, 0.7, 0.3))
-	t.set_constant("icon_max_width", "Button", 24)
-	t.set_constant("h_separation", "Button", 12)
-	var fill := StyleBoxFlat.new()
-	fill.bg_color = Color(0.95, 0.55, 0.15)
-	fill.set_corner_radius_all(4)
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0.2, 0.22, 0.26)
-	bg.set_corner_radius_all(4)
-	var field := StyleBoxFlat.new()
-	field.bg_color = Color(0.14, 0.15, 0.18)
-	field.border_color = Color(0.32, 0.34, 0.4)
-	field.set_border_width_all(1)
-	field.set_corner_radius_all(6)
-	field.set_content_margin_all(10)
-	var field_focus := field.duplicate()
-	field_focus.border_color = Color(1, 0.7, 0.3)
-	t.set_stylebox("normal", "LineEdit", field)
-	t.set_stylebox("focus", "LineEdit", field_focus)
-	t.set_stylebox("panel", "ItemList", field)
-	t.set_stylebox("fill", "ProgressBar", fill)
-	t.set_stylebox("background", "ProgressBar", bg)
-	return t
+	return UiStyle.make_theme()
 
 
 func _label(text: String, font_size := 22, color := Color(0.92, 0.92, 0.92)) -> Label:
@@ -261,6 +193,8 @@ func _button(text: String, on_press: Callable, parent: Control) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.focus_mode = Control.FOCUS_ALL
+	if text == "Back" or text == "Main menu":
+		b.icon = UiStyle.icon("arrow-left")
 	b.pressed.connect(on_press)
 	parent.add_child(b)
 	return b
@@ -343,7 +277,7 @@ func open(page_name := "home") -> void:
 
 
 func _section(p: Control, text: String) -> void:
-	p.add_child(_label(text, 20, Color(0.7, 0.72, 0.76)))
+	p.add_child(UiStyle.section(text))
 
 
 func _spacer(p: Control) -> void:
@@ -441,126 +375,8 @@ func _gap(p: Control, height: int) -> void:
 	p.add_child(g)
 
 
-## A picture tile: a button drawn as a rounded card with a shot from the game,
-## an icon badge and a caption; hover or focus lights its border orange.
 func _tile(parent: Control, title: String, sub: String, icon: String, art: String, on_press: Callable) -> Button:
-	var b := Button.new()
-	b.custom_minimum_size = Vector2(246, 210)
-	b.focus_mode = Control.FOCUS_ALL
-	for st in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
-		b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
-	b.pressed.connect(on_press)
-	parent.add_child(b)
-
-	var card := StyleBoxFlat.new()
-	card.bg_color = Color(0.08, 0.09, 0.11)
-	card.set_corner_radius_all(14)
-	card.shadow_color = Color(0, 0, 0, 0.55)
-	card.shadow_size = 16
-	card.shadow_offset = Vector2(0, 8)
-	var back := _fill(Panel.new(), b)
-	back.add_theme_stylebox_override("panel", card)
-
-	var mask_style := StyleBoxFlat.new()
-	mask_style.bg_color = Color.WHITE
-	mask_style.set_corner_radius_all(14)
-	var mask := _fill(Panel.new(), b)
-	mask.add_theme_stylebox_override("panel", mask_style)
-	mask.clip_children = CanvasItem.CLIP_CHILDREN_ONLY
-	var pic := _fill(TextureRect.new(), mask) as TextureRect
-	pic.texture = Assets.texture("res://assets/ui/%s.jpg" % art)
-	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	var shade := _fill(TextureRect.new(), mask) as TextureRect
-	var grad := Gradient.new()
-	grad.set_color(0, Color(0.03, 0.035, 0.05, 0.0))
-	grad.set_color(1, Color(0.03, 0.035, 0.05, 0.95))
-	grad.add_point(0.45, Color(0.03, 0.035, 0.05, 0.1))
-	var gt := GradientTexture2D.new()
-	gt.gradient = grad
-	gt.fill_from = Vector2(0, 0)
-	gt.fill_to = Vector2(0, 1)
-	gt.width = 8
-	gt.height = 64
-	shade.texture = gt
-	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	shade.stretch_mode = TextureRect.STRETCH_SCALE
-
-	var badge := Panel.new()
-	var bs := StyleBoxFlat.new()
-	bs.bg_color = Color(0.04, 0.045, 0.06, 0.78)
-	bs.set_corner_radius_all(10)
-	bs.set_border_width_all(1)
-	bs.border_color = LINE
-	badge.add_theme_stylebox_override("panel", bs)
-	badge.position = Vector2(14, 14)
-	badge.size = Vector2(42, 42)
-	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	b.add_child(badge)
-	var ic := TextureRect.new()
-	ic.texture = Assets.texture("res://assets/ui/icons/%s.svg" % icon)
-	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	ic.position = Vector2(9, 9)
-	ic.size = Vector2(24, 24)
-	ic.modulate = Color(1, 0.7, 0.3)
-	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	badge.add_child(ic)
-
-	var caption := VBoxContainer.new()
-	caption.add_theme_constant_override("separation", -4)
-	caption.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	caption.offset_left = 16
-	caption.offset_right = -12
-	caption.offset_top = -66
-	caption.offset_bottom = -12
-	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	b.add_child(caption)
-	var t := Label.new()
-	t.text = title.to_upper()
-	t.add_theme_font_override("font", FONT_BOLD)
-	t.add_theme_font_size_override("font_size", 25)
-	t.add_theme_color_override("font_color", Color.WHITE)
-	t.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.6))
-	t.add_theme_constant_override("shadow_offset_y", 2)
-	caption.add_child(t)
-	var sl := Label.new()
-	sl.text = sub
-	sl.add_theme_font_override("font", FONT_SEMIBOLD)
-	sl.add_theme_font_size_override("font_size", 17)
-	sl.add_theme_color_override("font_color", DIM)
-	caption.add_child(sl)
-	b.set_meta("sub", sl)
-
-	var edge := StyleBoxFlat.new()
-	edge.draw_center = false
-	edge.set_corner_radius_all(14)
-	edge.set_border_width_all(1)
-	edge.border_color = LINE
-	var border := _fill(Panel.new(), b)
-	border.add_theme_stylebox_override("panel", edge)
-
-	var update := func() -> void:
-		var lit := not b.disabled and (b.is_hovered() or b.has_focus())
-		edge.border_color = Color(ACCENT, 0.95) if lit else LINE
-		edge.set_border_width_all(2 if lit else 1)
-		card.shadow_color = Color(ACCENT, 0.32) if lit else Color(0, 0, 0, 0.55)
-		card.shadow_size = 20 if lit else 16
-		card.shadow_offset = Vector2.ZERO if lit else Vector2(0, 8)
-		pic.modulate = Color(0.85, 0.85, 0.85) if lit else Color(0.62, 0.62, 0.64)
-		b.modulate.a = 0.5 if b.disabled else 1.0
-	b.set_meta("update", update)
-	for sig in [b.mouse_entered, b.mouse_exited, b.focus_entered, b.focus_exited]:
-		sig.connect(func() -> void: update.call_deferred())
-	update.call()
-	return b
-
-
-func _fill(c: Control, parent: Control) -> Control:
-	c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	parent.add_child(c)
-	return c
+	return UiStyle.tile(parent, title, sub, icon, art, on_press)
 
 
 func _account_pressed() -> void:
@@ -591,7 +407,7 @@ func refresh_account() -> void:
 # --- Sign in -------------------------------------------------------------------------
 
 func _build_signin(p: VBoxContainer) -> void:
-	p.add_child(_label("Sign in", 34, Color.WHITE))
+	UiStyle.header(p, "Sign in", "user")
 	p.add_child(_label("Use your rc-track-sim website account to drive your own tracks and everyone's public tracks. The game keeps you signed in; your password isn't stored.", 18, Color(0.75, 0.77, 0.8)))
 	var g := _row(p)
 	_google_button = _button("Sign in with Google", _do_google, g)
@@ -758,7 +574,7 @@ func set_online_busy(busy: bool, error := "") -> void:
 # --- Options -------------------------------------------------------------------------
 
 func _build_options(p: VBoxContainer) -> void:
-	p.add_child(_label("Options", 34, Color.WHITE))
+	UiStyle.header(p, "Options", "settings")
 	_section(p, "Graphics")
 	var r := HFlowContainer.new() # wraps if the labels outgrow the panel
 	r.add_theme_constant_override("h_separation", 10)
@@ -784,7 +600,7 @@ func _build_options(p: VBoxContainer) -> void:
 # --- Pause menu (while driving) ----------------------------------------------------
 
 func _build_pause(p: VBoxContainer) -> void:
-	p.add_child(_label("Paused", 34, Color.WHITE))
+	UiStyle.header(p, "Paused", "player-pause")
 	_session_label = _label("", 19, Color(0.75, 0.77, 0.8))
 	p.add_child(_session_label)
 	var r := _row(p)
@@ -900,7 +716,7 @@ func is_capturing() -> bool:
 # --- Devices page ------------------------------------------------------------------
 
 func _build_devices(p: VBoxContainer) -> void:
-	p.add_child(_label("Controllers", 34, Color.WHITE))
+	UiStyle.header(p, "Controllers", "device-gamepad")
 	p.add_child(_label("Set up a transmitter dongle, an Arduino joystick or any controller that isn't a standard gamepad. Standard gamepads work without setup.", 18, Color(0.75, 0.77, 0.8)))
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1162,7 +978,7 @@ func _bar(p: VBoxContainer, title: String, lo: float) -> ProgressBar:
 
 
 func _build_test(p: VBoxContainer) -> void:
-	p.add_child(_label("Test it", 32, Color.WHITE))
+	UiStyle.header(p, "Test it", "device-gamepad")
 	p.add_child(_label("Move the controls: the bars should follow. Steering right should fill the bar to the right.", 20))
 	_steer_bar = _bar(p, "Steering", -1.0)
 	_steer_bar.fill_mode = ProgressBar.FILL_BEGIN_TO_END

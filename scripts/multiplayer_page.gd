@@ -4,6 +4,8 @@
 ## start, standings and results. A page of the in-app menu (desktop and VR).
 extends VBoxContainer
 
+const UiStyle = preload("res://scripts/ui_style.gd")
+
 ## "back", "sign_in", "host" (pick a track to host on), "host_meeting" (the
 ## same, opening straight into race meeting setup), "join" (code),
 ## "leave", "start_race", "laps" (n), "lobby", "drive", "event" (the race
@@ -53,14 +55,7 @@ var _results: Button
 
 func _ready() -> void:
 	add_theme_constant_override("separation", 10)
-	var top := _row(self)
-	var title := _label("Multiplayer", 32, Color.WHITE)
-	title.autowrap_mode = TextServer.AUTOWRAP_OFF
-	top.add_child(title)
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(spacer)
-	_button("Back", func() -> void: request.emit("back", null), top)
+	UiStyle.header(self, "Multiplayer", "users", func() -> void: request.emit("back", null))
 
 	# Not in a room ---------------------------------------------------------------------
 	_out = VBoxContainer.new()
@@ -69,18 +64,29 @@ func _ready() -> void:
 	_out.add_child(_label("Race friends in a private room, on the desktop, in VR or on the website. The host picks the track; everyone else joins with the room code (or the website's invite link).", 19, DIM))
 	_signed_out = _label("Sign in with your rc-track-sim account to host or join a room. Each driver needs their own account.", 19)
 	_out.add_child(_signed_out)
-	_sign_in = _button("Sign in…", func() -> void: request.emit("sign_in", null), _row(_out))
-	_host = _button("Host a room…", func() -> void: request.emit("host", null), _row(_out))
-	_host.custom_minimum_size = Vector2(300, 56)
-	_meeting = _button("Host a race meeting…", func() -> void: request.emit("host_meeting", null), _host.get_parent())
-	_meeting.custom_minimum_size = Vector2(300, 56)
-	_meeting_hint = _label("A race meeting runs heats, qualifying and A to Z finals. Pick the track and the room opens at once with its code to give your drivers; set up the meeting while they join.", 17, DIM)
+	_sign_in = UiStyle.primary(_button("Sign in…", func() -> void: request.emit("sign_in", null), _row(_out)), "login")
+	_sign_in.custom_minimum_size = Vector2(220, 52)
+	var tiles := _row(_out)
+	tiles.add_theme_constant_override("separation", 20)
+	_host = UiStyle.tile(tiles, "Host a room", "Pick a track, share the code", "users", "tile_multi",
+		func() -> void: request.emit("host", null), Vector2(378, 170))
+	_meeting = UiStyle.tile(tiles, "Host a race meeting", "Heats, qualifying, A to Z finals", "flag", "tile_single",
+		func() -> void: request.emit("host_meeting", null), Vector2(378, 170))
+	_meeting_hint = _label("A race meeting room opens at once with its code to give your drivers; set up the meeting while they join.", 17, DIM)
 	_out.add_child(_meeting_hint)
-	var j := _row(_out)
+	var join_card := UiStyle.card(_out, 14)
+	var j := _row(join_card)
+	j.add_theme_constant_override("separation", 12)
+	var jc := UiStyle.section("Join a room")
+	jc.custom_minimum_size = Vector2(130, 0)
+	j.add_child(jc)
 	_code = LineEdit.new()
 	_code.placeholder_text = "Room code"
 	_code.max_length = 6
-	_code.custom_minimum_size = Vector2(200, 0)
+	_code.custom_minimum_size = Vector2(220, 0)
+	_code.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_code.add_theme_font_override("font", UiStyle.FONT_BOLD)
+	_code.add_theme_font_size_override("font_size", 26)
 	_code.text_changed.connect(func(t: String) -> void:
 		var caret := _code.caret_column
 		_code.text = t.to_upper()
@@ -88,10 +94,12 @@ func _ready() -> void:
 		_update_join())
 	_code.text_submitted.connect(func(_t: String) -> void: _join_pressed())
 	j.add_child(_code)
-	_join = _button("Join", _join_pressed, j)
+	_join = UiStyle.primary(_button("Join", _join_pressed, j), "login")
+	_join.custom_minimum_size = Vector2(150, 0)
 	_status = _label("", 18, Color(1.0, 0.72, 0.45))
 	_out.add_child(_status)
 	_results = _button("Results…", func() -> void: request.emit("results", null), _row(_out))
+	_results.icon = UiStyle.icon("trophy")
 
 	# In a room ---------------------------------------------------------------------------
 	_in = VBoxContainer.new()
@@ -99,7 +107,8 @@ func _ready() -> void:
 	_in.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(_in)
 	var code_row := _row(_in)
-	_room_code = _label("", 40, Color.WHITE)
+	_room_code = _label("", 40, UiStyle.ACCENT_TEXT)
+	_room_code.add_theme_font_override("font", UiStyle.FONT_BOLD)
 	_room_code.autowrap_mode = TextServer.AUTOWRAP_OFF
 	code_row.add_child(_room_code)
 	_room_track = _label("", 19, DIM)
@@ -146,7 +155,7 @@ func _ready() -> void:
 	_event = _button("Race event…", func() -> void: request.emit("event", null), bottom)
 	_lobby = _button("Back to lobby", func() -> void: request.emit("lobby", null), bottom)
 	_drive = _button("Drive", func() -> void: request.emit("drive", null), bottom)
-	_start = _button("Start race", func() -> void: request.emit("start_race", null), bottom)
+	_start = UiStyle.primary(_button("Start race", func() -> void: request.emit("start_race", null), bottom), "flag")
 	_start.custom_minimum_size = Vector2(180, 0)
 	refresh()
 
@@ -210,10 +219,12 @@ func refresh() -> void:
 	if race == null:
 		_signed_out.visible = not signed_in
 		_sign_in.visible = not signed_in
-		_host.visible = signed_in
+		_host.get_parent().visible = signed_in
 		_host.disabled = busy
 		_meeting.visible = signed_in
 		_meeting.disabled = busy
+		_host.get_meta("update").call()
+		_meeting.get_meta("update").call()
 		_meeting_hint.visible = signed_in
 		_code.editable = signed_in and not busy
 		_status.text = "Working…" if busy and error == "" else error

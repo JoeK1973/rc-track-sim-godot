@@ -16,9 +16,11 @@ const DesignCanvas = preload("res://scripts/designer/design_canvas.gd")
 const DesignStore = preload("res://scripts/designer/design_store.gd")
 const PdfExport = preload("res://scripts/designer/pdf_export.gd")
 const TrackLoader = preload("res://scripts/track_loader.gd")
+const UiStyle = preload("res://scripts/ui_style.gd")
+const Assets = preload("res://scripts/assets.gd")
 
-const BG := Color(0.09, 0.1, 0.12)
-const PANEL := Color(0.13, 0.14, 0.17)
+const BG := Color(0.055, 0.062, 0.078)
+const PANEL := UiStyle.CARD
 const DIM := Color(0.62, 0.64, 0.68)
 const OK_COLOUR := Color(0.45, 0.85, 0.55)
 const WARN_COLOUR := Color(1.0, 0.72, 0.45)
@@ -151,11 +153,7 @@ func _button(text: String, on_press: Callable, parent: Control, tip := "") -> Bu
 
 func _panel(parent: Control, colour := PANEL) -> PanelContainer:
 	var p := PanelContainer.new()
-	var style := StyleBoxFlat.new()
-	style.bg_color = colour
-	style.set_corner_radius_all(10)
-	style.set_content_margin_all(12)
-	p.add_theme_stylebox_override("panel", style)
+	p.add_theme_stylebox_override("panel", UiStyle.card_style(12, colour))
 	parent.add_child(p)
 	return p
 
@@ -164,8 +162,12 @@ func _build_toolbar(root: VBoxContainer) -> void:
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 8)
 	root.add_child(bar)
-	var title := _label("Track Designer", 30, Color.WHITE)
-	bar.add_child(title)
+	var logo := TextureRect.new()
+	logo.texture = Assets.texture("res://assets/ui/logo.png")
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	logo.custom_minimum_size = Vector2(190, 64)
+	bar.add_child(logo)
 	_badge = _label("", 15, WARN_COLOUR)
 	_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bar.add_child(_badge)
@@ -181,14 +183,16 @@ func _build_toolbar(root: VBoxContainer) -> void:
 		_mark_dirty())
 	bar.add_child(_name)
 	_button("New", func() -> void: _confirm_discard(new_design), bar, "Start a new design")
+	bar.get_child(-1).custom_minimum_size = Vector2(0, 40)
 	_button("Open…", _show_open, bar, "Open a design from this computer or the website")
 	_save = _button("Save", save_design, bar, "Save this design (to your account when signed in)")
+	_save.icon = UiStyle.icon("device-floppy")
 	_copy = _button("Make a copy", make_copy, bar, "Copy this public track to your account to edit it")
 	_comments_button = _button("Comments", _show_comments, bar, "Comments on this public track")
 	_pdf = _button("Export PDF", _export_pdf, bar, "Export the track layout as a PDF")
-	_button("Settings", func() -> void: _settings.visible = not _settings.visible, bar, "Track size and rostrum")
-	_drive = _button("Drive track", _drive_pressed, bar, "Drive this layout")
-	_button("Main menu", func() -> void: _confirm_discard(func() -> void: request.emit("close", null)), bar)
+	_button("Settings", func() -> void: _settings.visible = not _settings.visible, bar, "Track size and rostrum").icon = UiStyle.icon("settings")
+	_drive = UiStyle.primary(_button("Drive track", _drive_pressed, bar, "Drive this layout"), "player-play")
+	_button("Main menu", func() -> void: _confirm_discard(func() -> void: request.emit("close", null)), bar).icon = UiStyle.icon("arrow-left")
 
 
 func _build_settings(root: VBoxContainer) -> void:
@@ -297,8 +301,12 @@ func _build_palette(work: HBoxContainer) -> void:
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.add_theme_constant_override("separation", 8)
 	scroll.add_child(col)
-	col.add_child(_label("TRACK PIECES", 13, Color(1, 0.55, 0.45)))
-	col.add_child(_label("Available pieces", 20, Color.WHITE))
+	var pieces_head := UiStyle.section("Track pieces", 15)
+	pieces_head.add_theme_color_override("font_color", UiStyle.ACCENT_TEXT)
+	col.add_child(pieces_head)
+	var avail := _label("Available pieces", 24, Color.WHITE)
+	avail.add_theme_font_override("font", UiStyle.FONT_BOLD)
+	col.add_child(avail)
 	col.add_child(_label("Track set", 14, DIM))
 	_sets = OptionButton.new()
 	_sets.add_theme_font_size_override("font_size", 15)
@@ -325,7 +333,7 @@ func _build_palette(work: HBoxContainer) -> void:
 func _group(parent: Control, caption: String) -> HBoxContainer:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 2)
-	box.add_child(_label(caption.to_upper(), 11, DIM))
+	box.add_child(UiStyle.section(caption, 13))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
 	box.add_child(row)
@@ -432,7 +440,8 @@ func _build_area(work: HBoxContainer) -> void:
 	msg_panel.add_child(msg_col)
 	var mh := HBoxContainer.new()
 	msg_col.add_child(mh)
-	var mt := _label("Messages", 16, Color.WHITE)
+	var mt := _label("Messages", 19, Color.WHITE)
+	mt.add_theme_font_override("font", UiStyle.FONT_BOLD)
 	mt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mh.add_child(mt)
 	_message_count = _label("", 14, DIM)

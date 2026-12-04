@@ -1,0 +1,635 @@
+{
+  "sections": [
+    {
+      "title": "Ride height & droop",
+      "fields": [
+        {
+          "key": "rideHeight",
+          "label": "Ride height",
+          "unit": "mm",
+          "axle": true,
+          "min": 3.5,
+          "max": 8,
+          "step": 0.1,
+          "help": {
+            "up": "Raising the car: slower reactions, more chassis roll, less overall grip; better on bumpy tracks.",
+            "down": "Lowering the car: faster reactions and more overall grip; best on smooth tracks.",
+            "note": "Front slightly lower than rear (about 0.5 mm) adds steering into corners and on-power oversteer. Raising ride height also reduces droop."
+          }
+        },
+        {
+          "key": "downstop",
+          "label": "Downstop",
+          "unit": "mm",
+          "axle": true,
+          "min": 2,
+          "max": 8,
+          "step": 0.1,
+          "help": {
+            "up": "Higher front downstop (less droop): more off-power steering and quicker steering response; easier in chicanes.",
+            "down": "Lower front downstop (more droop): less steering response but better on-power steering and cornering speed.",
+            "upRear": "Higher rear downstop (less droop): more stable, more on-power push.",
+            "downRear": "Lower rear downstop (more droop): better on-power steering and cornering speed, less stable.",
+            "note": "Downstops limit how far the chassis can rise, so they control weight transfer under throttle and brakes."
+          }
+        }
+      ]
+    },
+    {
+      "title": "Geometry",
+      "fields": [
+        {
+          "key": "camber",
+          "label": "Camber",
+          "unit": "°",
+          "axle": true,
+          "min": -4,
+          "max": 1,
+          "step": 0.25,
+          "help": {
+            "up": "Less negative camber: smaller contact patch when the car rolls, less side grip.",
+            "down": "More negative camber: more side grip as the car rolls, up to a point; too much loses grip.",
+            "note": "Aim for front tyres wearing flat and rears slightly conical. More caster needs less front camber."
+          }
+        },
+        {
+          "key": "toe",
+          "label": "Toe (+ in / − out)",
+          "unit": "°",
+          "axle": true,
+          "min": -3,
+          "max": 4,
+          "step": 0.5,
+          "help": {
+            "up": "Front toe-in: more stable on power and on the straight.",
+            "down": "Front toe-out: less understeer, more turn-in and faster response, but less stable under acceleration and harder to drive.",
+            "upRear": "More rear toe-in: more traction and stability, more push, less cornering speed.",
+            "downRear": "Less rear toe-in: less traction, more cornering speed and on-power steering. Never run rear toe-out."
+          }
+        },
+        {
+          "key": "trackWidth",
+          "label": "Track width",
+          "unit": "mm",
+          "axle": true,
+          "min": 184,
+          "max": 190,
+          "step": 0.5,
+          "help": {
+            "up": "Wider front: less front grip and steering response, easier to drive, reduces traction rolling.",
+            "down": "Narrower front: more front grip and steering response; for low–medium grip tracks.",
+            "upRear": "Wider rear: more stable, less rotation, more on-power push.",
+            "downRear": "Narrower rear: better rotation and cornering speed, less stable."
+          }
+        },
+        {
+          "key": "rollCentre",
+          "label": "Roll centre (1 low – 5 high)",
+          "axle": true,
+          "min": 1,
+          "max": 5,
+          "step": 1,
+          "help": {
+            "up": "Higher front roll centre: less roll, less forward traction, easier and less responsive; suits high-grip carpet.",
+            "down": "Lower front roll centre: more roll and grip, better steering response and forward traction.",
+            "upRear": "Higher rear roll centre: more rotation and on-power steering; suits high-grip tracks.",
+            "downRear": "Lower rear roll centre: more rear traction, more on-power push, lower cornering speed.",
+            "note": "Set with the angle of the camber links and arms: flatter = lower. Acts instantly, before springs and bars."
+          }
+        },
+        {
+          "key": "axleShim",
+          "label": "Wheelbase shims",
+          "unit": "mm",
+          "axle": true,
+          "min": -2,
+          "max": 2,
+          "step": 0.5,
+          "help": {
+            "up": "Longer wheelbase: more stable and easier to drive, less steering response; good for big, fast tracks.",
+            "down": "Shorter wheelbase: sharper steering, more aggressive, less stable; good for small, tight tracks.",
+            "note": "Moving one axle changes the weight on that axle: shortening the rear puts more weight on the rear tyres."
+          }
+        },
+        {
+          "key": "antiGeometry",
+          "label": "Anti-dive (F) / anti-squat (R)",
+          "unit": "°",
+          "axle": true,
+          "min": 0,
+          "max": 4,
+          "step": 0.5,
+          "help": {
+            "up": "More front anti-dive: less weight onto the front off-throttle and under brakes; smoother, for smooth tracks.",
+            "down": "No front anti-dive: more weight onto the front off-throttle and under brakes; better on bumpy tracks.",
+            "upRear": "More rear anti-squat: less squat and weight transfer on power, more rear traction, less steering response.",
+            "downRear": "Less rear anti-squat: the rear squats more on power, more steering response; better on bumpy tracks."
+          }
+        }
+      ]
+    },
+    {
+      "title": "Shocks & anti-roll bars",
+      "fields": [
+        {
+          "key": "spring",
+          "label": "Spring (C rate)",
+          "axle": true,
+          "min": 2,
+          "max": 3.4,
+          "step": 0.1,
+          "help": {
+            "up": "Stiffer front springs: quicker steering response and on-power steering, less mid-corner steering, less overall grip.",
+            "down": "Softer front springs: smoother steering, more mid-corner and off-power steering, more grip.",
+            "upRear": "Stiffer rear springs: more mid-corner steering, better initial acceleration, less overall grip.",
+            "downRear": "Softer rear springs: more rear grip, smoother, less mid-corner rotation."
+          }
+        },
+        {
+          "key": "shockOil",
+          "label": "Shock oil",
+          "unit": "cSt",
+          "axle": true,
+          "min": 150,
+          "max": 900,
+          "step": 25,
+          "help": {
+            "up": "Thicker oil: slower shock action and weight transfer, steadier at speed and in quick direction changes, a bit less grip.",
+            "down": "Thinner oil: faster weight transfer and more grip, better on bumpy tracks, but can be unsettled in chicanes."
+          }
+        },
+        {
+          "key": "pistonHoles",
+          "label": "Piston holes",
+          "axle": true,
+          "min": 2,
+          "max": 6,
+          "step": 1,
+          "help": {
+            "up": "More/bigger holes: softer damping, like thinner oil.",
+            "down": "Fewer/smaller holes: harder damping, like thicker oil."
+          }
+        },
+        {
+          "key": "shockPosition",
+          "label": "Shock position",
+          "axle": true,
+          "options": [
+            {
+              "value": "upright",
+              "label": "Upright"
+            },
+            {
+              "value": "middle",
+              "label": "Middle"
+            },
+            {
+              "value": "inclined",
+              "label": "Inclined"
+            }
+          ],
+          "help": {
+            "up": "Front shocks more upright: better on-power steering, less mid-corner steering (stiffer).",
+            "down": "Front shocks more inclined: more mid-corner steering (softer).",
+            "upRear": "Rear shocks more upright: more rear stability.",
+            "downRear": "Rear shocks more inclined: more steering in the corner."
+          }
+        },
+        {
+          "key": "antiRollBar",
+          "label": "Anti-roll bar",
+          "axle": true,
+          "options": [
+            {
+              "value": 0,
+              "label": "None"
+            },
+            {
+              "value": 1,
+              "label": "1.0 mm"
+            },
+            {
+              "value": 1.1,
+              "label": "1.1 mm"
+            },
+            {
+              "value": 1.2,
+              "label": "1.2 mm"
+            },
+            {
+              "value": 1.3,
+              "label": "1.3 mm"
+            },
+            {
+              "value": 1.4,
+              "label": "1.4 mm"
+            },
+            {
+              "value": 1.6,
+              "label": "1.6 mm"
+            }
+          ],
+          "help": {
+            "up": "Stiffer front bar: less roll, less off-power steering at corner entry (more understeer), more rear grip.",
+            "down": "Softer front bar: more front grip and off-power steering; may oversteer.",
+            "upRear": "Stiffer rear bar: more on-power steering and quicker response in fast chicanes; less rear grip.",
+            "downRear": "Softer rear bar: more rear grip, less on-power steering.",
+            "note": "A stiffer bar moves grip away from that end of the car to the other end."
+          }
+        }
+      ]
+    },
+    {
+      "title": "Steering & drivetrain",
+      "fields": [
+        {
+          "key": "caster",
+          "label": "Caster",
+          "unit": "°",
+          "axle": false,
+          "min": 0,
+          "max": 8,
+          "step": 1,
+          "help": {
+            "up": "More caster (laid back): more straight-line stability, less off-power turn-in, more on-power steering mid-corner and on exit.",
+            "down": "Less caster (upright): more off-power turn-in, less straight-line stability, less on-power steering on exit."
+          }
+        },
+        {
+          "key": "frontAxle",
+          "label": "Front axle",
+          "axle": false,
+          "options": [
+            {
+              "value": "gearDiff",
+              "label": "Gear diff"
+            },
+            {
+              "value": "spool",
+              "label": "Solid axle (spool)"
+            }
+          ],
+          "help": {
+            "up": "Solid axle: lots of on-power steering and strong four-wheel braking, but less off-power steering.",
+            "down": "Gear diff: more off-power steering, smoother, easier to drive."
+          }
+        },
+        {
+          "key": "frontDiffOil",
+          "label": "Front diff oil",
+          "unit": "cSt",
+          "axle": false,
+          "options": [
+            {
+              "value": 1000,
+              "label": "1,000"
+            },
+            {
+              "value": 3000,
+              "label": "3,000"
+            },
+            {
+              "value": 5000,
+              "label": "5,000"
+            },
+            {
+              "value": 10000,
+              "label": "10,000"
+            },
+            {
+              "value": 20000,
+              "label": "20,000"
+            },
+            {
+              "value": 30000,
+              "label": "30,000"
+            },
+            {
+              "value": 50000,
+              "label": "50,000"
+            },
+            {
+              "value": 100000,
+              "label": "100,000"
+            }
+          ],
+          "help": {
+            "up": "Thicker front diff: more on-power steering and forward traction, less off-power steering, less stable under braking.",
+            "down": "Thinner front diff: more off-power steering, more stable under braking, less on-power steering.",
+            "note": "Ignored with a solid front axle."
+          }
+        },
+        {
+          "key": "rearDiffOil",
+          "label": "Rear diff oil",
+          "unit": "cSt",
+          "axle": false,
+          "options": [
+            {
+              "value": 500,
+              "label": "500"
+            },
+            {
+              "value": 1000,
+              "label": "1,000"
+            },
+            {
+              "value": 1500,
+              "label": "1,500"
+            },
+            {
+              "value": 2000,
+              "label": "2,000"
+            },
+            {
+              "value": 3000,
+              "label": "3,000"
+            },
+            {
+              "value": 5000,
+              "label": "5,000"
+            },
+            {
+              "value": 7000,
+              "label": "7,000"
+            },
+            {
+              "value": 10000,
+              "label": "10,000"
+            },
+            {
+              "value": 20000,
+              "label": "20,000"
+            }
+          ],
+          "help": {
+            "up": "Thicker rear diff: more forward traction and stability, less off-power rotation.",
+            "down": "Thinner rear diff: more off-power rotation and steering, less traction and stability."
+          }
+        },
+        {
+          "key": "steeringRate",
+          "label": "Steering dual rate",
+          "unit": "%",
+          "axle": false,
+          "min": 50,
+          "max": 100,
+          "step": 5,
+          "help": {
+            "up": "More steering throw: tighter turning at low speed.",
+            "down": "Less steering throw: smoother, less twitchy."
+          }
+        }
+      ]
+    },
+    {
+      "title": "Weight, tyres & track",
+      "fields": [
+        {
+          "key": "frontWeight",
+          "label": "Front weight",
+          "unit": "%",
+          "axle": false,
+          "min": 46,
+          "max": 54,
+          "step": 0.5,
+          "help": {
+            "up": "More weight on the front: steadier and better on the brakes, but more mid-corner understeer.",
+            "down": "More weight on the rear: more rear traction on power and more rotation mid-corner.",
+            "note": "The book recommends an evenly balanced car (50%) as the starting point."
+          }
+        },
+        {
+          "key": "tyre",
+          "label": "Tyre compound",
+          "axle": false,
+          "options": [
+            {
+              "value": "soft",
+              "label": "Soft"
+            },
+            {
+              "value": "medium",
+              "label": "Medium"
+            },
+            {
+              "value": "hard",
+              "label": "Hard"
+            }
+          ],
+          "help": {
+            "up": "Softer tyres: more grip.",
+            "down": "Harder tyres: less grip, more sliding."
+          }
+        },
+        {
+          "key": "trackGrip",
+          "label": "Carpet grip",
+          "axle": false,
+          "options": [
+            {
+              "value": "low",
+              "label": "Low (dusty)"
+            },
+            {
+              "value": "medium",
+              "label": "Medium"
+            },
+            {
+              "value": "high",
+              "label": "High (rubbered in)"
+            }
+          ],
+          "help": {
+            "up": "Higher-grip carpet: more grip; stiffer settings and higher roll centres work better.",
+            "down": "Lower-grip carpet: less grip; softer settings, lower roll centres and narrower track help."
+          }
+        }
+      ]
+    },
+    {
+      "title": "Electronics",
+      "fields": [
+        {
+          "key": "fdr",
+          "label": "Final drive ratio",
+          "axle": false,
+          "min": 3.5,
+          "max": 9,
+          "step": 0.1,
+          "help": {
+            "up": "Higher FDR: harder acceleration, lower top speed.",
+            "down": "Lower FDR: higher top speed, softer acceleration."
+          }
+        },
+        {
+          "key": "punch",
+          "label": "ESC punch",
+          "axle": false,
+          "min": 1,
+          "max": 10,
+          "step": 1,
+          "help": {
+            "up": "More punch: throttle bites instantly; harder on the rear tyres out of corners.",
+            "down": "Less punch: smoother power delivery, easier traction on corner exit."
+          }
+        },
+        {
+          "key": "brakeStrength",
+          "label": "Brake strength",
+          "unit": "%",
+          "axle": false,
+          "min": 30,
+          "max": 100,
+          "step": 5,
+          "help": {
+            "up": "Stronger brakes: shorter stopping, easier to lock up.",
+            "down": "Weaker brakes: gentler, more stable braking."
+          }
+        },
+        {
+          "key": "dragBrake",
+          "label": "Drag brake",
+          "unit": "%",
+          "axle": false,
+          "min": 0,
+          "max": 40,
+          "step": 2,
+          "help": {
+            "up": "More drag brake: the car slows more off-throttle and turns in more easily.",
+            "down": "Less drag brake: the car coasts more freely off-throttle."
+          }
+        }
+      ]
+    }
+  ],
+  "handlingHelp": [
+    {
+      "problem": "Understeer on corner entry (off-throttle)",
+      "fixes": [
+        "Softer front anti-roll bar",
+        "Less caster",
+        "Higher front downstop (less front droop)",
+        "Front toe-out",
+        "Thinner front diff oil, or a gear diff instead of a solid axle",
+        "Narrower front track"
+      ]
+    },
+    {
+      "problem": "Understeer mid-corner",
+      "fixes": [
+        "Softer front springs",
+        "Stiffer rear springs",
+        "Front shocks more inclined",
+        "Less rear toe-in",
+        "Lower front roll centre"
+      ]
+    },
+    {
+      "problem": "Understeer on exit (on-throttle)",
+      "fixes": [
+        "Stiffer rear anti-roll bar",
+        "More caster",
+        "Lower front downstop (more front droop)",
+        "Thicker front diff oil",
+        "Higher rear roll centre",
+        "Less rear anti-squat"
+      ]
+    },
+    {
+      "problem": "Oversteer on entry (off-throttle)",
+      "fixes": [
+        "Stiffer front anti-roll bar",
+        "More caster",
+        "Thicker rear diff oil",
+        "Higher rear downstop (less rear droop)",
+        "More rear toe-in"
+      ]
+    },
+    {
+      "problem": "Oversteer mid-corner",
+      "fixes": [
+        "Softer rear springs",
+        "Stiffer front springs",
+        "Wider rear track",
+        "Lower rear roll centre",
+        "More rear toe-in"
+      ]
+    },
+    {
+      "problem": "Oversteer on exit (on-throttle)",
+      "fixes": [
+        "Softer rear anti-roll bar",
+        "More rear anti-squat",
+        "Less ESC punch",
+        "Higher rear downstop",
+        "Thicker rear diff oil",
+        "Rear shocks more upright"
+      ]
+    },
+    {
+      "problem": "Unstable on the straight",
+      "fixes": [
+        "More caster",
+        "Front toe-in",
+        "More rear toe-in",
+        "Longer wheelbase"
+      ]
+    },
+    {
+      "problem": "Slow steering response",
+      "fixes": [
+        "Front toe-out",
+        "Shorter wheelbase",
+        "Lower ride height",
+        "Stiffer front springs",
+        "Narrower front track"
+      ]
+    }
+  ],
+  "defaultSetup": {
+    "name": "Baseline carpet",
+    "front": {
+      "rideHeight": 5,
+      "downstop": 5.5,
+      "camber": -1.5,
+      "toe": 0,
+      "trackWidth": 188,
+      "rollCentre": 3,
+      "spring": 2.6,
+      "shockOil": 450,
+      "pistonHoles": 4,
+      "shockPosition": "middle",
+      "antiRollBar": 1.2,
+      "axleShim": 0,
+      "antiGeometry": 0
+    },
+    "rear": {
+      "rideHeight": 5.5,
+      "downstop": 4.5,
+      "camber": -2,
+      "toe": 2.5,
+      "trackWidth": 188,
+      "rollCentre": 3,
+      "spring": 2.4,
+      "shockOil": 400,
+      "pistonHoles": 4,
+      "shockPosition": "middle",
+      "antiRollBar": 1.1,
+      "axleShim": 0,
+      "antiGeometry": 2
+    },
+    "caster": 4,
+    "frontAxle": "gearDiff",
+    "frontDiffOil": 10000,
+    "rearDiffOil": 2000,
+    "frontWeight": 50,
+    "tyre": "medium",
+    "trackGrip": "medium",
+    "fdr": 5.5,
+    "punch": 6,
+    "brakeStrength": 85,
+    "dragBrake": 18,
+    "steeringRate": 100
+  }
+}

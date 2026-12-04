@@ -35,6 +35,8 @@ var _roof_after: Array = []
 var hall: Node3D
 var bounds := {}
 var rostrum := {}
+## The hall floor and the race carpet (they get the baked ground occlusion).
+var ground: Array[MeshInstance3D] = []
 
 
 func build(parent: Node3D, track, track_length: float, track_width: float, rostrum_side: String, banner_text: String) -> Node3D:
@@ -75,7 +77,7 @@ func build(parent: Node3D, track, track_length: float, track_width: float, rostr
 	floor_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	var floor_mesh := PlaneMesh.new()
 	floor_mesh.size = Vector2(hall_w, hall_d)
-	_mesh(hall, floor_mesh, floor_mat, Vector3(cx, -0.003, cz))
+	ground.append(_mesh(hall, floor_mesh, floor_mat, Vector3(cx, -0.003, cz)))
 
 	# Court markings on the wood (only the parts outside the carpet show).
 	var line_cols := [Color8(0xf5, 0xf5, 0xf0), Color8(0x25, 0x63, 0xeb), Color8(0xdc, 0x26, 0x26)]
@@ -119,6 +121,7 @@ func build(parent: Node3D, track, track_length: float, track_width: float, rostr
 		var quad := QuadMesh.new()
 		quad.size = Vector2(length, HALL_HEIGHT)
 		var mi := _mesh(hall, quad, mat, Vector3(wall[1], HALL_HEIGHT / 2, wall[2]))
+		mi.set_meta("no_bake", true) # as in the web sim: walls don't shade the floor
 		mi.rotation.y = wall[3]
 		var skirt := QuadMesh.new()
 		skirt.size = Vector2(length, 0.12)
@@ -266,7 +269,7 @@ func build(parent: Node3D, track, track_length: float, track_width: float, rostr
 	carpet_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	var carpet := PlaneMesh.new()
 	carpet.size = Vector2(carpet_w, carpet_d)
-	_mesh(hall, carpet, carpet_mat, Vector3(track_length / 2, 0, track_width / 2))
+	ground.append(_mesh(hall, carpet, carpet_mat, Vector3(track_length / 2, 0, track_width / 2)))
 
 	# Taped carpet seams: the carpet comes in 2 m rolls running lengthways.
 	var tape_mat := _plain(Color8(0x5f, 0x63, 0x6a), 0.7)

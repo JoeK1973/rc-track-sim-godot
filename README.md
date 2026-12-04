@@ -31,8 +31,8 @@ godot --path . --xr-mode off          # force desktop even with a headset
 ```
 
 Development aids: `-- --screenshot=out.png [--drive=1.5] [--camera=chase]`
-saves a frame and quits; `--menu=main|devices|wizard` opens the menu at start;
-`--setup=setup.json` loads a saved setup.
+saves a frame and quits; `--menu=main|devices|wizard|setup` opens the menu at start;
+`--setup=setup.json` loads a setup file instead of the last one used.
 
 ## Menu and controller setup
 
@@ -41,8 +41,9 @@ list, open a track file, speed class, camera, reset/marshal, recentre (VR),
 **Enter VR / Exit VR**, **Colours** (tone mapping: Vivid, which matches the web
 sim's Neutral, or ACES / Filmic / AgX to compare), **VR resolution** (render
 scale over what the headset runtime recommends: 100–175%; shows the size per
-eye; if a change doesn't show straight away, restart) and **Controllers…**.
-Display choices are kept in `settings.json` next to the controller setups. The car waits while the menu is open. In VR the menu is a
+eye; if a change doesn't show straight away, restart), **Sound** (100/75/50/25%/off;
+**M** toggles it while driving), **Setup sheet…** and **Controllers…**.
+Display and sound choices are kept in `settings.json` next to the controller setups. The car waits (and goes quiet) while the menu is open. In VR the menu is a
 panel in front of you: point with either controller and pull the trigger to
 click (the thumbstick scrolls), or use the PC's mouse, which moves an orange
 cursor on the panel (the sim's window needs focus for that).
@@ -63,6 +64,51 @@ Devices such as the Arduino Joystick library only send readings when something
 moves, so until then Godot reads every axis as 0. Setup starts with a "wake
 the controller" step (wiggle the steering), and a set-up controller doesn't
 drive until it has sent its first reading.
+
+## Sound
+
+All synthesised from the car's state in `scripts/car_audio.gd` (no recordings),
+layered the way a real 1/10 electric touring car sounds, and tuned against a
+trackside recording of touring cars racing:
+
+- **Gear whine**, the main voice: the pinion/spur mesh (motor revs × 34 teeth),
+  about 7 kHz through corners and 11–12 kHz at top speed, much louder on the
+  throttle than off it. It wobbles once per motor and spur turn, so it's a
+  cluster of tones rather than a pure note. Its pitch follows wheel speed ×
+  final drive ratio, so changing the FDR on the setup sheet changes the note.
+- **Belts**: belt teeth passing the pulleys (1.5–2.4 kHz), about 10 dB under
+  the gear whine.
+- **Motor**: the brushless motor's commutation buzz, harsher under load; it's
+  quiet, as in the recording. Responds almost instantly.
+- **ESC switching whine** (~8 kHz) at part throttle, gone at full throttle.
+- **Tyres**: carpet rolling hiss that brightens with speed, scrub when sliding.
+- **Servo buzz** on quick steering, **thud + plastic clack** on impacts.
+
+It's a 3D source on the car: quieter and duller far away, direction from your
+head in VR, Doppler as the car passes (from the physics velocity, so resets
+don't glitch), and a little hall reverb (bus "Hall"). The samples are
+generated at 44.1 kHz on a worker thread (about 10% of one CPU core), not in the frame loop.
+To tune it without driving, render a scripted lap to a WAV:
+`godot --path . --headless -s res://tools/render_sound_test.gd -- out.wav`.
+
+## Setup sheet
+
+**Setup sheet…** in the menu is the web sim's setup sheet: the same settings,
+ranges and advice (front and rear columns for ride height, droop, camber, toe,
+springs, oil, anti-roll bars and so on, plus diffs, tyres, track grip and ESC).
+Every value has **−/+** buttons (**◀/▶** for choices), so it works with the VR
+laser or mouse; changes apply to the car straight away and anything different
+from the baseline is orange. Point at a setting to see what raising or lowering
+it does; after a change, "Effect of your last change" says what to expect.
+**Handling help** lists fixes for common handling problems. Name a setup and
+**Save** it, **Load…** a saved one, **Delete** it, or go back to **Baseline**.
+The setup in use is kept in `current_setup.json` and named setups in
+`saved_setups.json` (same folder as the controller setups); they are separate
+from the web sim's saved setups.
+
+The fields and help text come from the web repo's `components/drive/carSetup.ts`:
+after changing it there, run `node tools/export_setup_fields.mjs [path to rc-track-sim]`
+to regenerate `data/setup_fields.json`.
 
 ## Checks done
 
@@ -97,7 +143,7 @@ drive until it has sent its first reading.
 
 | | |
 |---|---|
-| Keyboard | Esc/Tab menu, W/↑ throttle, S/↓ brake, A/D or ←/→ steer, Space marshal, R reset, C camera, 1/2/3 speed class (Beginner/Club/Modified), O open track, G toggle SDFGI, H hide help |
+| Keyboard | Esc/Tab menu, W/↑ throttle, S/↓ brake, A/D or ←/→ steer, Space marshal, R reset, C camera, 1/2/3 speed class (Beginner/Club/Modified), O open track, M sound on/off, G toggle SDFGI, H hide help |
 | Gamepad (any SDL-recognised pad) | RT throttle, LT brake, left stick steer, right stick fwd/back throttle/brake, B reset, Y camera, Start menu |
 | Set-up controllers (Arduino, dongles) | Steering, throttle, brake, reset and camera buttons as calibrated in Controllers… |
 | VR controllers | Left Y menu; point and trigger to click in the menu. Driving with them is off by default (so they can't fight a transmitter); turn on "Drive with the VR controllers" in Controllers… for: right trigger throttle, left trigger brake, thumbstick steer, A/X reset, right B camera |
@@ -112,11 +158,13 @@ it has been seen at rest. Cameras: rostrum, chase, onboard, top (top is desktop 
 | `trackGeometry.ts` | `scripts/track_geometry.gd` | Same colliders, fence, start line, start pose, rostrum placement. Raycasts skip steps that provably can't hit (same result, faster). |
 | `carPhysics.ts` | `scripts/car_physics.gd` | Line-for-line: bicycle model, load transfer, pitch/roll, Pacejka-style tyres, Ackermann limits, ESC punch/drag brake, diffs, collisions with restitution and scrape friction. 64-bit floats as in JS. |
 | (new) | `scripts/track_colliders.gd` | Broad-phase grid so collisions only test nearby colliders (GDScript is too slow to test all of them 500×/s). Keeps the web order, so results are identical. |
-| `carSetup.ts` (physics part) | `scripts/car_setup.gd` | Default setup + `deriveSetup`. `--setup=file.json` loads a saved setup. |
+| `carSetup.ts` | `scripts/car_setup.gd`, `data/setup_fields.json` | Default setup + `deriveSetup`; the sheet's fields and help are exported from the TypeScript by `tools/export_setup_fields.mjs`. |
+| `SetupSheet.tsx` | `scripts/setup_sheet.gd` | Setup sheet page in the menu: steppers, baseline highlight, last-change effect, handling help, named setups. Export/import of setup files is not ported yet. |
 | `laneLine.ts` | `scripts/lane_line.gd` | Same 5 cm distance field and marshal pose; built on a background thread with per-block pruning. |
 | `hallScene.ts` | `scripts/hall_builder.gd` | Hall, floor, walls, windows, lights, backboards, carpet + seams, edging boards, taped beams (same rounded cross-section), woggles, screws, markers, start line, chevron, rostrum and pits from `props.glb`. |
 | `carModel.ts` (Blender parts) | `scripts/car_visual.gd` | `car_body.glb` + livery atlas, chassis/wing/wheels from `car.glb`, Ackermann wheel posing, contact shadow. |
 | `controllerConfig.ts`, `ControllerSetup.tsx` | `scripts/controller_config.gd`, `scripts/menu.gd` | Same channel model, calibration and detectors; setup wizard in the menu, plus a wake step for devices that only report on movement. |
+| `createCarAudio()` in `TrackDriveSim.tsx` | `scripts/car_audio.gd` | Rewritten rather than ported (the web sound was thin): a synthesised model of a 1/10 electric car (see Sound below). |
 | `TrackDriveSim.tsx` (loop) | `scripts/main.gd` | Fixed 500 Hz step with render interpolation, keyboard/gamepad/VR input, cameras incl. VR rig scaling for chase/onboard, eye-height clamp on the rostrum (1.5–2.0 m above the deck), lap timing and lap-cut rule. |
 
 Physics runs in its own fixed-step accumulator in `_process` (like the web
@@ -128,7 +176,7 @@ step count per frame is exactly the web sim's at any headset refresh rate.
 - **Lighting/rendering**: Godot Forward+ with a directional shadow light, sky
   ambient, a box-projected reflection probe of the hall, SSAO and light glow
   replace three.js's PMREM environment and the baked ground occlusion
-  (`groundBake.ts` not ported). Linear tone mapping by default (Godot has no
+  Linear tone mapping by default (Godot has no
   "Neutral"; linear is the same below the highlights), exposure 1.15.
   **G** toggles SDFGI (global illumination) to compare.
 - Textures are imported with mipmaps (Godot only switches 2D-imported images
@@ -140,7 +188,13 @@ step count per frame is exactly the web sim's at any headset refresh rate.
   (`tools/bake_livery/`). No livery picker.
 - **Procedural extras simplified**: banner uses a text label, exit sign/backboard
   are plain coloured boxes, no procedural canvas textures (the photo textures are used directly).
-- **VR on the rostrum**: a small floating lap readout stands in for the LED timing board.
+- **LED timing board** (`timingBoard.ts` → `scripts/timing_board.gd`): same layout and placement, but
+  each segment is real geometry switched between lit (glowing) and unlit materials instead of
+  canvas textures, so it stays sharp at any distance and changing a number costs nothing.
+- **Ground occlusion** (`groundBake.ts` → `scripts/ground_bake.gd`): same 96 directions and
+  weighting, but Godot's own shadow maps do the depth tests (four directional lights per round in
+  a private scene, summed into a float texture). It bakes over the first second after a track
+  loads (about 50 frames) and is then applied to the floor and carpet as ambient occlusion.
 - **Menu**: a small native menu (tracks, class, camera, controllers), not the
   web sim's full menu. Godot uses SDL's gamepad database instead of the
   browser's "standard" mapping to decide which pads work without setup.
@@ -149,8 +203,8 @@ step count per frame is exactly the web sim's at any headset refresh rate.
   otherwise block the view from above the 7.5 m ceiling.
 - The four `*_diff.jpg` photo textures had their embedded ICC colour profile
   block stripped (Godot's JPEG loader rejects it); the pixels are unchanged.
-- Not ported (phase 1 scope): online rooms, setup sheet UI, timing board,
-  sound, remote cars, race grid/countdown.
+- Not ported yet: online rooms, remote cars, race grid/countdown,
+  setup sheet export/import.
 
 ## Rebaking the livery
 

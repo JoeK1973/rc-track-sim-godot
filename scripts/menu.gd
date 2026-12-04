@@ -5,9 +5,11 @@ extends PanelContainer
 
 const ControllerConfig = preload("res://scripts/controller_config.gd")
 const CarPhysics = preload("res://scripts/car_physics.gd")
+const SetupSheet = preload("res://scripts/setup_sheet.gd")
 
 ## Asks the main scene to do something: "resume", "reset", "marshal",
-## "track" (index), "open_file", "class" (name), "camera" (mode), "recentre", "quit".
+## "track" (index), "open_file", "class" (name), "camera" (mode), "volume", "recentre",
+## "setup" (setup dictionary, after every change on the setup sheet), "quit".
 signal action(name: String, arg)
 ## The controller bindings were changed and saved.
 signal bindings_changed(bindings: Dictionary)
@@ -35,6 +37,7 @@ var _recentre_button: Button
 var _vr_button: Button
 var _colour_button: Button
 var _scale_button: Button
+var _sound_button: Button
 var _size_label: Label
 var _device_box: VBoxContainer
 var _vr_drive: CheckBox
@@ -85,6 +88,13 @@ func _ready() -> void:
 	_build_devices(_pages.devices)
 	_build_wizard(_pages.wizard)
 	_build_test(_pages.test)
+	var sheet := SetupSheet.new()
+	sheet.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sheet.visible = false
+	sheet.changed.connect(func(s: Dictionary) -> void: action.emit("setup", s))
+	sheet.done.connect(func() -> void: _show_page("main"))
+	stack.add_child(sheet)
+	_pages["setup"] = sheet
 	_show_page("main")
 
 
@@ -209,15 +219,16 @@ func _build_main(p: VBoxContainer) -> void:
 	r = _row(p)
 	_colour_button = _button("", func() -> void: action.emit("colour", null), r)
 	_scale_button = _button("", func() -> void: action.emit("vr_scale", null), r)
+	_sound_button = _button("", func() -> void: action.emit("volume", null), r)
 	_size_label = _label("", 17, Color(0.6, 0.62, 0.66))
 	_size_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_size_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	r.add_child(_size_label)
+	p.add_child(_size_label)
 
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	p.add_child(spacer)
 	r = _row(p)
+	_button("Setup sheet…", func() -> void: _show_page("setup"), r)
 	_button("Controllers…", func() -> void: _show_page("devices"), r)
 	_vr_button = _button("Enter VR", func() -> void: action.emit("vr", null), r)
 	_button("Quit", func() -> void: action.emit("quit", null), r)
@@ -245,7 +256,10 @@ func refresh(s: Dictionary) -> void:
 	_vr_drive.set_pressed_no_signal(s.vr_drive)
 	_colour_button.text = "Colours: " + s.colour
 	_scale_button.text = "VR resolution: " + s.vr_scale
+	_sound_button.text = "Sound: " + s.volume
 	_size_label.text = s.vr_size
+	if s.has("setup"):
+		_pages.setup.set_setup(s.setup)
 	if s.in_vr:
 		_vr_button.text = "Exit VR (desktop)"
 		_vr_button.tooltip_text = ""

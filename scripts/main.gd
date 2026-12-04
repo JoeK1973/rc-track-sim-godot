@@ -13,6 +13,9 @@ const CarVisual = preload("res://scripts/car_visual.gd")
 const TrackLoader = preload("res://scripts/track_loader.gd")
 const ControllerConfig = preload("res://scripts/controller_config.gd")
 const Menu = preload("res://scripts/menu.gd")
+const CarAudio = preload("res://scripts/car_audio.gd")
+const TimingBoard = preload("res://scripts/timing_board.gd")
+const GroundBake = preload("res://scripts/ground_bake.gd")
 
 const PHYSICS_DT := 1.0 / 500.0
 const ROSTRUM_HEIGHT := HallBuilder.ROSTRUM_HEIGHT
@@ -34,11 +37,12 @@ var xr_cam: XRCamera3D
 var left_ctrl: XRController3D
 var right_ctrl: XRController3D
 var vr_hud: Label3D
-var rostrum_board: Label3D
 var hud: Label
 var toast_label: Label
 var help_label: Label
 var car_visual: CarVisual
+var board: TimingBoard
+var audio: CarAudio
 
 var xr_interface: XRInterface
 var in_vr := false
@@ -118,7 +122,9 @@ const SETTINGS_PATH := "user://settings.json"
 const COLOUR_MODES := ["linear", "aces", "filmic", "agx"]
 const COLOUR_LABELS := {"linear": "Vivid (like web)", "aces": "ACES", "filmic": "Filmic", "agx": "AgX (soft)"}
 const VR_SCALES := [1.0, 1.25, 1.5, 1.75]
-var settings := {"colour": "linear", "vr_scale": 1.0, "vr_drive": false}
+var settings := {"colour": "linear", "vr_scale": 1.0, "vr_drive": false, "volume": 1.0}
+const VOLUMES := [1.0, 0.75, 0.5, 0.25, 0.0]
+const CURRENT_SETUP_PATH := "user://current_setup.json"
 
 
 func _ready() -> void:
@@ -127,8 +133,14 @@ func _ready() -> void:
 	_start_xr()
 	bindings = ControllerConfig.load_bindings()
 	_build_menu()
+	audio = CarAudio.new()
+	add_child(audio)
+	_apply_volume()
 	var args := _args()
-	setup = CarSetup.normalise(_read_json(args.get("setup", ""))) if args.has("setup") else CarSetup.default_setup()
+	# --setup=file for testing; otherwise the setup last made on the setup sheet.
+	var setup_path: String = args.get("setup", CURRENT_SETUP_PATH)
+	var setup_json = _read_json(setup_path) if FileAccess.file_exists(setup_path) else null
+	setup = CarSetup.normalise(setup_json) if setup_json != null else CarSetup.default_setup()
 	derived = CarSetup.derive(setup)
 	if args.has("class") and CarPhysics.SPEED_CLASSES.has(args["class"]):
 		speed_class = args["class"]
@@ -136,9 +148,11 @@ func _ready() -> void:
 	_open_track_file(path, int(args.get("index", "0")))
 	if args.has("camera") and args["camera"] in (VR_CAMERAS if in_vr else DESKTOP_CAMERAS):
 		camera_mode = args["camera"]
-	if args.has("menu"): # development aid: --menu=main|devices|wizard
+	if args.has("menu"): # development aid: --menu=main|devices|wizard|setup
 		_set_menu(true)
-		if args["menu"] == "devices":
+		if args["menu"] == "setup":
+			menu._show_page("setup")
+		elif args["menu"] == "devices":
 			menu._show_page("devices")
 		elif args["menu"] == "wizard" and not Input.get_connected_joypads().is_empty():
 			menu._start_setup(Input.get_connected_joypads()[0])
@@ -192,6 +206,8 @@ func _load_settings() -> void:
 	if data is Dictionary:
 		if COLOUR_MODES.has(data.get("colour")):
 			settings.colour = data.colour
+		if data.get("volume") is float:
+			settings.volume = clampf(data.volume, 0.0, 1.0)
 		if data.get("vr_drive") is bool:
 			settings.vr_drive = data.vr_drive
 		if data.get("vr_scale") is float:
@@ -202,6 +218,12 @@ func _save_settings() -> void:
 	var f := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
 	if f != null:
 		f.store_string(JSON.stringify(settings))
+
+
+func _apply_volume() -> void:
+	if audio != null:
+		audio.volume = float(settings.volume)
+		audio.set_enabled(not menu_open)
 
 
 func _apply_colour() -> void:
@@ -281,13 +303,6 @@ func _build_scene_graph() -> void:
 	vr_hud.visible = false
 	origin.add_child(vr_hud)
 
-	rostrum_board = Label3D.new()
-	rostrum_board.font_size = 64
-	rostrum_board.pixel_size = 0.0012
-	rostrum_board.outline_size = 10
-	rostrum_board.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-	rostrum_board.visible = false
-	add_child(rostrum_board)
 
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -315,7 +330,7 @@ func _build_scene_graph() -> void:
 	help_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	help_label.add_theme_constant_override("outline_size", 5)
 	help_label.text = "Esc/Tab menu (tracks, speed class, camera, controller setup) · W/↑ throttle · S/↓ brake · A D/← → steer\n" \
-		+ "Space marshal · R reset · C camera · 1/2/3 speed class · O open track JSON · PgUp/PgDn next track · G SDFGI · H hide help\n" \
+		+ "Space marshal · R reset · C camera · 1/2/3 speed class · O open track JSON · PgUp/PgDn next track · M sound · G SDFGI · H hide help\n" \
 		+ "Gamepad: RT throttle, LT brake, left stick steer, B reset, Y camera, Start menu\n" \
 		+ "VR: right trigger throttle, left trigger brake, stick steer, A/X reset, B camera, left Y menu"
 	layer.add_child(help_label)
@@ -367,7 +382,6 @@ func _apply_vr(on: bool) -> void:
 		get_window().content_scale_factor = get_window().content_scale_factor
 		origin.world_scale = 1.0
 		vr_hud.visible = false
-		rostrum_board.visible = false
 		laser.visible = false
 	cam_initialised = false
 	if menu != null:
@@ -522,14 +536,17 @@ func _menu_state() -> Dictionary:
 		"camera_mode": camera_mode, "cameras": VR_CAMERAS if in_vr else DESKTOP_CAMERAS,
 		"camera_labels": CAMERA_LABELS, "in_vr": in_vr, "xr_ready": _xr_ready(),
 		"colour": COLOUR_LABELS[settings.colour],
+		"volume": "Off" if float(settings.volume) <= 0.0 else "%d%%" % roundi(float(settings.volume) * 100.0),
 		"vr_scale": "%d%%" % roundi(float(settings.vr_scale) * 100.0),
 		"vr_size": _vr_size_text(),
 		"vr_drive": settings.vr_drive,
+		"setup": setup,
 	}
 
 
 func _set_menu(open: bool) -> void:
 	menu_open = open
+	_apply_volume() # quiet while the car waits
 	if open:
 		menu.open()
 		menu.refresh(_menu_state())
@@ -600,6 +617,12 @@ func _on_menu_action(what: String, arg) -> void:
 			_apply_colour()
 			_save_settings()
 			menu.refresh(_menu_state())
+		"volume":
+			var vi := VOLUMES.find(float(settings.volume))
+			settings.volume = VOLUMES[(vi + 1) % VOLUMES.size()]
+			_apply_volume()
+			_save_settings()
+			menu.refresh(_menu_state())
 		"vr_scale":
 			var i := VR_SCALES.find(float(settings.vr_scale))
 			settings.vr_scale = VR_SCALES[(i + 1) % VR_SCALES.size()]
@@ -609,6 +632,12 @@ func _on_menu_action(what: String, arg) -> void:
 		"vr_drive":
 			settings.vr_drive = bool(arg)
 			_save_settings()
+		"setup":
+			setup = CarSetup.normalise(arg)
+			derived = CarSetup.derive(setup)
+			var f := FileAccess.open(CURRENT_SETUP_PATH, FileAccess.WRITE)
+			if f != null:
+				f.store_string(JSON.stringify(setup, "  "))
 		"recentre":
 			_recentre()
 			_set_menu(true)
@@ -735,19 +764,55 @@ func _build_world(track: Dictionary) -> void:
 	car_visual = CarVisual.new()
 	world.add_child(car_visual)
 
+	# LED timing board just off the right-hand edge of the track, as seen from
+	# the rostrum, angled to face the drivers (as in the web sim).
+	board = TimingBoard.new()
+	world.add_child(board)
+	board.build(track.name.strip_edges() if track.name.strip_edges() != "" else "RC Track Sim")
+	var fwd := Vector2(cos(placement.facing), sin(placement.facing))
+	var side := Vector2(-fwd.y, fwd.x)
+	var half_right := (absf(side.x) * track_length + absf(side.y) * track_width) / 2.0
+	var half_fwd := (absf(fwd.x) * track_length + absf(fwd.y) * track_width) / 2.0
+	var bx := track_length / 2.0 + side.x * (half_right + 1.2) - fwd.x * half_fwd * 0.4
+	var bz := track_width / 2.0 + side.y * (half_right + 1.2) - fwd.y * half_fwd * 0.4
+	board.position = Vector3(bx, 0, bz)
+	board.rotation.y = atan2(placement.x - bx, placement.y - bz)
+
+	# Soft contact shadows on the floor and carpet from everything standing
+	# on them, baked on the GPU over the next few dozen frames.
+	var bake := GroundBake.new()
+	world.add_child(bake)
+	var ground: Array[MeshInstance3D] = builder.ground
+	bake.finished.connect(func(tex: Texture2D) -> void: _apply_ground_occlusion(ground, tex, hb))
+	bake.bake([builder.hall, board], hb)
+
 	var f: float = placement.facing
 	rostrum_eye = Vector3(placement.x + cos(f) * 0.45, ROSTRUM_HEIGHT + 1.7, placement.y + sin(f) * 0.45)
-	# A small lap readout above the rail for VR on the rostrum (the web sim
-	# uses its LED timing board, which isn't ported yet).
-	var right := Vector2(-sin(f), cos(f))
-	rostrum_board.position = Vector3(placement.x + cos(f) * 1.1 - right.x * 0.6, ROSTRUM_HEIGHT + 1.45,
-		placement.y + sin(f) * 1.1 - right.y * 0.6)
 
 	laps = 0
 	last_lap = null
 	best_lap = null
 	_reset_car()
 	_toast(track.name if track.name != "" else track_path.get_file())
+
+
+## The baked occlusion texture covers the hall bounds (u along x, v along z);
+## it is mapped onto the floor and carpet in world space through UV2.
+func _apply_ground_occlusion(ground: Array[MeshInstance3D], tex: Texture2D, b: Dictionary) -> void:
+	var size_x: float = b.maxX - b.minX
+	var size_z: float = b.maxZ - b.minZ
+	for mi in ground:
+		if not is_instance_valid(mi):
+			return
+		var mat := mi.material_override as StandardMaterial3D
+		mat.ao_enabled = true
+		mat.ao_texture = tex
+		mat.ao_on_uv2 = true
+		mat.ao_light_affect = 0.0 # like three.js: only ambient and reflected light
+		mat.uv2_triplanar = true
+		mat.uv2_world_triplanar = true
+		mat.uv2_scale = Vector3(1.0 / size_x, 1.0, 1.0 / size_z)
+		mat.uv2_offset = Vector3(-b.minX / size_x, 0.0, -b.minZ / size_z)
 
 
 func _join_field_thread() -> void:
@@ -836,6 +901,11 @@ func _process(delta: float) -> void:
 		car_visual.pose_wheels(car.steer, car.wheelSpin)
 
 	_update_camera(dt)
+	if audio != null:
+		var top_speed := float(CarPhysics.SPEED_CLASSES[speed_class].maxSpeed) * derived.maxSpeedFactor
+		audio.update(car, Vector3(view_x, 0.06, view_y), top_speed, float(setup.fdr), input[1], dt)
+	if board != null:
+		board.update_board(laps, last_lap, best_lap, null if lap_start == null else sim_time - lap_start, absf(car.forwardSpeed) * 3.6)
 	if place_panel > 0:
 		place_panel -= 1
 		_place_vr_panel()
@@ -855,6 +925,12 @@ func _process(delta: float) -> void:
 ## VR menu: the desktop mouse drives a cursor on the panel.
 func _input(event: InputEvent) -> void:
 	if not (in_vr and menu_open and vr_viewport != null):
+		return
+	# Keys go to the panel too (setup name field, wizard key detection).
+	if event is InputEventKey:
+		vr_viewport.push_input(event)
+		if vr_viewport.is_input_handled():
+			get_viewport().set_input_as_handled()
 		return
 	if not (event is InputEventMouseMotion or event is InputEventMouseButton):
 		return
@@ -904,6 +980,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_G:
 				env.sdfgi_enabled = not env.sdfgi_enabled
 				_toast("SDFGI " + ("on" if env.sdfgi_enabled else "off"))
+			KEY_M:
+				settings.volume = 0.0 if float(settings.volume) > 0.0 else 1.0
+				_apply_volume()
+				_save_settings()
+				_toast("Sound " + ("off" if float(settings.volume) <= 0.0 else "on"))
 			KEY_H:
 				help_label.visible = not help_label.visible
 			KEY_ESCAPE, KEY_TAB:
@@ -1070,7 +1151,6 @@ func _update_camera(dt: float) -> void:
 	var car_pos := Vector3(view_x, 0, view_y)
 
 	if in_vr:
-		rostrum_board.visible = camera_mode == "rostrum"
 		# The headset drives the camera; we move the origin (the player's feet).
 		if camera_mode == "chase" or camera_mode == "onboard":
 			var chase := camera_mode == "chase"
@@ -1102,7 +1182,6 @@ func _update_camera(dt: float) -> void:
 			vr_hud.visible = false
 		return
 
-	rostrum_board.visible = false
 	desk_cam.cull_mask = 0xFFFFF & ~HallBuilder.ROOF_LAYER if camera_mode == "top" else 0xFFFFF
 	match camera_mode:
 		"rostrum":
@@ -1213,7 +1292,6 @@ func _update_hud() -> void:
 	hud.text = "%s\n%.0f km/h   %s   %s camera%s" % [timing, speed, CarPhysics.SPEED_CLASSES[speed_class].label,
 		CAMERA_LABELS[camera_mode], "   VR" if in_vr else ""]
 	vr_hud.text = "%.0f km/h\n%s\nBest %s" % [speed, _format_time(current), _format_time(best_lap)]
-	rostrum_board.text = "%s\nLast %s\nBest %s" % [_format_time(current), _format_time(last_lap), _format_time(best_lap)]
 
 
 func _toast(message: String) -> void:

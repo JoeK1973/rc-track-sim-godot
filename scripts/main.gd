@@ -1179,9 +1179,11 @@ func _process(delta: float) -> void:
 	if car_visual != null:
 		car_visual.visible = not watching
 		car_visual.position = Vector3(view_x, 0, view_y)
-		# A touch of body roll for feel (about the car's own long axis here).
+		# A touch of body roll for feel, about the car's own long axis (+x
+		# forward, +z right). The body leans out of the corner: turning right
+		# (lateral_g > 0) the left side goes down, a negative turn about +x.
 		var lateral_g := car.yawRate * car.forwardSpeed
-		car_visual.rotation = Vector3(clampf(lateral_g * 0.004, -0.06, 0.06), -view_heading, 0)
+		car_visual.rotation = Vector3(-clampf(lateral_g * 0.004, -0.06, 0.06), -view_heading, 0)
 		car_visual.pose_wheels(car.steer, car.wheelSpin)
 
 	_update_camera(dt)

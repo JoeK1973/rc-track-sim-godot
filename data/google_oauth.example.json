@@ -1,0 +1,5 @@
+{
+  "_note": "Copy to google_oauth.json and fill in the OAuth client of type 'Desktop app' from the Google Cloud console of the rc-track-sim-2519 project (see README: Google sign-in). Google treats a desktop app's client secret as not confidential, but google_oauth.json is kept out of git anyway.",
+  "clientId": "1234567890-xxxxxxxx.apps.googleusercontent.com",
+  "clientSecret": "GOCSPX-xxxxxxxx"
+}

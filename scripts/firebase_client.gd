@@ -1,0 +1,371 @@
+## The rc-track-sim website's account and tracks, over Firebase's REST APIs
+## (the same project, sign-in and Firestore access rules as the website).
+##
+## Signing in: email + password (Firebase Auth's signInWithPassword), or
+## Google (accounts made with "Sign in with Google" on the website have no
+## password). Google uses the standard flow for desktop apps: the browser
+## opens Google's sign-in page, Google sends the result back to a one-off
+## local address on this PC (127.0.0.1, any port, PKCE-protected), and the
+## Google ID token is exchanged for a Firebase sign-in (signInWithIdp). It
+## needs an OAuth client of type "Desktop app" in the Firebase project's
+## Google Cloud project, configured in data/google_oauth.json.
+## Only the refresh token is kept (user://account.json), never the password,
+## so the game stays signed in between runs, like the website does.
+## Tracks: trackDesigns where ownerId is you, or visibility is "public"
+## (reading either needs a signed-in user, as on the website). Results are
+## cached in user://cache/ so they can still be driven offline.
+extends Node
+
+const TrackLoader = preload("res://scripts/track_loader.gd")
+
+signal account_changed
+
+const CONFIG_PATH := "res://data/firebase.json"
+const GOOGLE_CONFIG_PATH := "res://data/google_oauth.json"
+const GOOGLE_TIMEOUT := 300.0
+const ACCOUNT_PATH := "user://account.json"
+const CACHE_DIR := "user://cache"
+
+var api_key := ""
+var project_id := ""
+var uid := ""
+var email := ""
+var username := ""
+var _refresh_token := ""
+var _id_token := ""
+var _id_token_expires := 0.0 # Time.get_unix_time_from_system()
+var google_client_id := ""
+var _google_client_secret := ""
+var _google_cancel := false
+
+
+func _ready() -> void:
+	var config = JSON.parse_string(FileAccess.get_file_as_string(CONFIG_PATH))
+	if config is Dictionary:
+		api_key = str(config.get("apiKey", ""))
+		project_id = str(config.get("projectId", ""))
+	var google = JSON.parse_string(FileAccess.get_file_as_string(GOOGLE_CONFIG_PATH)) if FileAccess.file_exists(GOOGLE_CONFIG_PATH) else null
+	if google is Dictionary:
+		google_client_id = str(google.get("clientId", "")).strip_edges()
+		_google_client_secret = str(google.get("clientSecret", "")).strip_edges()
+	var saved = JSON.parse_string(FileAccess.get_file_as_string(ACCOUNT_PATH)) if FileAccess.file_exists(ACCOUNT_PATH) else null
+	if saved is Dictionary:
+		uid = str(saved.get("uid", ""))
+		email = str(saved.get("email", ""))
+		username = str(saved.get("username", ""))
+		_refresh_token = str(saved.get("refreshToken", ""))
+	DirAccess.make_dir_recursive_absolute(CACHE_DIR)
+
+
+func is_signed_in() -> bool:
+	return uid != "" and _refresh_token != ""
+
+
+func display_name() -> String:
+	return username if username != "" else email
+
+
+# --- Account --------------------------------------------------------------------------
+
+## Returns "" on success, or a message to show.
+func sign_in(user_email: String, password: String) -> String:
+	var r := await _request("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + api_key,
+		HTTPClient.METHOD_POST, {"email": user_email.strip_edges(), "password": password, "returnSecureToken": true})
+	if r.code != 200:
+		return _auth_error(r)
+	return await _finish_sign_in(r.data)
+
+
+func _finish_sign_in(data: Dictionary) -> String:
+	var r := {"data": data}
+	uid = str(r.data.localId)
+	email = str(r.data.get("email", ""))
+	_refresh_token = str(r.data.refreshToken)
+	_id_token = str(r.data.idToken)
+	_id_token_expires = Time.get_unix_time_from_system() + float(r.data.get("expiresIn", "3600")) - 60.0
+	username = ""
+	var profile = await _get_document("profiles/" + uid)
+	if profile is Dictionary:
+		username = str(profile.get("username", ""))
+	_save_account()
+	account_changed.emit()
+	return ""
+
+
+func sign_out() -> void:
+	uid = ""
+	email = ""
+	username = ""
+	_refresh_token = ""
+	_id_token = ""
+	if FileAccess.file_exists(ACCOUNT_PATH):
+		DirAccess.remove_absolute(ACCOUNT_PATH)
+	for f in ["my_tracks.json", "public_tracks.json"]:
+		if FileAccess.file_exists(CACHE_DIR + "/" + f):
+			DirAccess.remove_absolute(CACHE_DIR + "/" + f)
+	account_changed.emit()
+
+
+## Sends the website's password reset email. Returns "" or a message.
+func send_password_reset(user_email: String) -> String:
+	var r := await _request("https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=" + api_key,
+		HTTPClient.METHOD_POST, {"requestType": "PASSWORD_RESET", "email": user_email.strip_edges()})
+	return "" if r.code == 200 else _auth_error(r)
+
+
+func _save_account() -> void:
+	var f := FileAccess.open(ACCOUNT_PATH, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({"uid": uid, "email": email, "username": username, "refreshToken": _refresh_token}))
+
+
+## A fresh ID token (they last an hour), or "" if signed out / it failed.
+func _token() -> String:
+	if not is_signed_in():
+		return ""
+	if _id_token != "" and Time.get_unix_time_from_system() < _id_token_expires:
+		return _id_token
+	var r := await _request("https://securetoken.googleapis.com/v1/token?key=" + api_key, HTTPClient.METHOD_POST,
+		"grant_type=refresh_token&refresh_token=" + _refresh_token.uri_encode(), "application/x-www-form-urlencoded")
+	if r.code != 200:
+		# Revoked (password changed, account deleted): sign out.
+		if r.code == 400:
+			sign_out()
+		return ""
+	_id_token = str(r.data.id_token)
+	_refresh_token = str(r.data.refresh_token)
+	_id_token_expires = Time.get_unix_time_from_system() + float(r.data.get("expires_in", "3600")) - 60.0
+	_save_account()
+	return _id_token
+
+
+static func _auth_error(r: Dictionary) -> String:
+	if r.code == 0:
+		return "Couldn't reach the server: check the internet connection."
+	var message := ""
+	if r.data is Dictionary and r.data.get("error") is Dictionary:
+		message = str(r.data.error.get("message", ""))
+	match message.get_slice(" ", 0):
+		"INVALID_LOGIN_CREDENTIALS", "INVALID_PASSWORD", "EMAIL_NOT_FOUND":
+			return "Wrong email or password. (Accounts made with \"Sign in with Google\" have no password: use the Google button.)"
+		"INVALID_EMAIL":
+			return "That isn't a valid email address."
+		"USER_DISABLED":
+			return "This account has been disabled."
+		"TOO_MANY_ATTEMPTS_TRY_LATER":
+			return "Too many attempts: try again later."
+		"MISSING_PASSWORD":
+			return "Enter your password."
+	return "Sign-in failed (%s)." % (message if message != "" else str(r.code))
+
+
+# --- Google -------------------------------------------------------------------------
+
+func google_ready() -> bool:
+	return google_client_id != ""
+
+
+## Stops a Google sign-in that's waiting for the browser.
+func cancel_google() -> void:
+	_google_cancel = true
+
+
+## Opens the browser at Google's sign-in and waits for the result.
+## Returns "" on success, or a message to show.
+func sign_in_with_google() -> String:
+	if not google_ready():
+		return "Google sign-in isn't set up yet (data/google_oauth.json: see the README)."
+	_google_cancel = false
+	# A one-off local address for Google to send the result to.
+	var server := TCPServer.new()
+	var port := 0
+	for attempt in 20:
+		var p := 49152 + randi() % 16000
+		if server.listen(p, "127.0.0.1") == OK:
+			port = p
+			break
+	if port == 0:
+		return "Couldn't open a local port for the sign-in."
+	var redirect := "http://127.0.0.1:%d" % port
+	var verifier := _random_token(64)
+	var state := _random_token(24)
+	var url := "https://accounts.google.com/o/oauth2/v2/auth?" + "&".join([
+		"client_id=" + google_client_id.uri_encode(),
+		"redirect_uri=" + redirect.uri_encode(),
+		"response_type=code",
+		"scope=" + "openid email profile".uri_encode(),
+		"code_challenge=" + _pkce_challenge(verifier),
+		"code_challenge_method=S256",
+		"state=" + state,
+		"prompt=select_account",
+	])
+	OS.shell_open(url)
+
+	# Wait for the browser to come back with ?code=...&state=...
+	var code := ""
+	var error := ""
+	var started := Time.get_ticks_msec()
+	while code == "" and error == "":
+		if _google_cancel:
+			error = "Cancelled."
+		elif Time.get_ticks_msec() - started > GOOGLE_TIMEOUT * 1000.0:
+			error = "Timed out waiting for the browser."
+		elif server.is_connection_available():
+			var reply := await _read_redirect(server.take_connection(), state)
+			code = reply.code
+			error = reply.error
+		else:
+			await get_tree().process_frame
+	server.stop()
+	if error != "":
+		return error
+
+	# Code → Google ID token → Firebase sign-in.
+	var body := "&".join([
+		"code=" + code.uri_encode(),
+		"client_id=" + google_client_id.uri_encode(),
+		"client_secret=" + _google_client_secret.uri_encode(),
+		"redirect_uri=" + redirect.uri_encode(),
+		"grant_type=authorization_code",
+		"code_verifier=" + verifier,
+	])
+	var t := await _request("https://oauth2.googleapis.com/token", HTTPClient.METHOD_POST, body, "application/x-www-form-urlencoded")
+	if t.code != 200 or not (t.data is Dictionary) or not t.data.has("id_token"):
+		return "Google sign-in failed (%s)." % ("no connection" if t.code == 0 else str(t.data.get("error_description", t.data.get("error", t.code)) if t.data is Dictionary else str(t.code)))
+	var r := await _request("https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=" + api_key, HTTPClient.METHOD_POST, {
+		"postBody": "id_token=%s&providerId=google.com" % t.data.id_token,
+		"requestUri": "http://localhost",
+		"returnSecureToken": true,
+		"returnIdpCredential": true,
+	})
+	if r.code != 200:
+		return _auth_error(r)
+	return await _finish_sign_in(r.data)
+
+
+## Reads the browser's request to the local address, answers with a small
+## page, and returns {code, error}.
+func _read_redirect(peer: StreamPeerTCP, state: String) -> Dictionary:
+	var text := ""
+	var started := Time.get_ticks_msec()
+	while not text.contains("\r\n\r\n") and Time.get_ticks_msec() - started < 5000:
+		peer.poll()
+		var n := peer.get_available_bytes()
+		if n > 0:
+			text += peer.get_utf8_string(n)
+		else:
+			await get_tree().process_frame
+	var target := text.get_slice(" ", 1) # GET /?code=...&state=... HTTP/1.1
+	var query := {}
+	for pair in target.get_slice("?", 1).split("&", false):
+		query[pair.get_slice("=", 0)] = pair.get_slice("=", 1).uri_decode()
+	var result := {"code": "", "error": ""}
+	if not target.begins_with("/?"):
+		# Something else (e.g. the browser asking for /favicon.ico): keep waiting.
+		peer.put_data("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_utf8_buffer())
+		peer.disconnect_from_host()
+		return result
+	if query.has("error"):
+		result.error = "Google sign-in was cancelled (%s)." % query.error
+	elif query.has("code") and query.get("state", "") == state:
+		result.code = query.code
+	else:
+		result.error = "The sign-in reply didn't match: try again."
+	var ok: bool = result.code != ""
+	var page := "<!doctype html><meta charset=utf-8><title>RC Track Sim</title><body style=\"font-family:sans-serif;background:#16181d;color:#eee;text-align:center;padding-top:15vh\"><h1>%s</h1><p>%s</p>" % [
+		"Signed in" if ok else "Sign-in didn't finish",
+		"You can close this tab and go back to RC Track Sim." if ok else "Go back to RC Track Sim and try again."]
+	var response := "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % [page.to_utf8_buffer().size(), page]
+	peer.put_data(response.to_utf8_buffer())
+	peer.disconnect_from_host()
+	return result
+
+
+static func _random_token(length: int) -> String:
+	const CHARS := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+	var bytes := Crypto.new().generate_random_bytes(length)
+	var out := ""
+	for b in bytes:
+		out += CHARS[b % CHARS.length()]
+	return out
+
+
+static func _pkce_challenge(verifier: String) -> String:
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	ctx.update(verifier.to_utf8_buffer())
+	return Marshalls.raw_to_base64(ctx.finish()).replace("+", "-").replace("/", "_").replace("=", "")
+
+
+# --- Tracks ---------------------------------------------------------------------------
+
+## {tracks: Array, error: String, cached: bool}. which: "mine" or "public".
+func fetch_tracks(which: String) -> Dictionary:
+	var cache := CACHE_DIR + ("/my_tracks.json" if which == "mine" else "/public_tracks.json")
+	var token := await _token()
+	if token == "":
+		return {"tracks": [], "error": "Sign in to see these tracks.", "cached": false}
+	var field := "ownerId" if which == "mine" else "visibility"
+	var value := uid if which == "mine" else "public"
+	var body := {"structuredQuery": {
+		"from": [{"collectionId": "trackDesigns"}],
+		"where": {"fieldFilter": {"field": {"fieldPath": field}, "op": "EQUAL", "value": {"stringValue": value}}},
+	}}
+	var r := await _request("https://firestore.googleapis.com/v1/projects/%s/databases/(default)/documents:runQuery" % project_id,
+		HTTPClient.METHOD_POST, body, "application/json", token)
+	if r.code == 200 and r.data is Array:
+		var f := FileAccess.open(cache, FileAccess.WRITE)
+		if f != null:
+			f.store_string(JSON.stringify(r.data))
+		return {"tracks": _sorted(TrackLoader.from_data(r.data)), "error": "", "cached": false}
+	var error := "Couldn't load tracks (%s)." % ("no connection" if r.code == 0 else str(r.code))
+	if FileAccess.file_exists(cache):
+		return {"tracks": _sorted(TrackLoader.load_file(cache)), "error": error + " Showing the copy from last time.", "cached": true}
+	return {"tracks": [], "error": error, "cached": false}
+
+
+static func _sorted(list: Array) -> Array:
+	list.sort_custom(func(a, b) -> bool: return str(a.get("updated", "")) > str(b.get("updated", "")))
+	return list
+
+
+func _get_document(path: String):
+	var token := await _token()
+	if token == "":
+		return null
+	var r := await _request("https://firestore.googleapis.com/v1/projects/%s/databases/(default)/documents/%s" % [project_id, path],
+		HTTPClient.METHOD_GET, null, "", token)
+	if r.code != 200 or not (r.data is Dictionary) or not r.data.has("fields"):
+		return null
+	return TrackLoader._from_firestore({"mapValue": {"fields": r.data.fields}})
+
+
+# --- HTTP -----------------------------------------------------------------------------
+
+## {code: int (0 = no connection), data: parsed JSON or null}
+func _request(url: String, method: int, body = null, content_type := "application/json", token := "") -> Dictionary:
+	var http := HTTPRequest.new()
+	http.timeout = 20.0
+	add_child(http)
+	var headers := PackedStringArray()
+	var payload := ""
+	if body != null:
+		headers.append("Content-Type: " + content_type)
+		payload = body if body is String else JSON.stringify(body)
+	if token != "":
+		headers.append("Authorization: Bearer " + token)
+	var err := http.request(url, headers, method, payload)
+	if err != OK:
+		http.queue_free()
+		return {"code": 0, "data": null}
+	var result: Array = await http.request_completed
+	http.queue_free()
+	var what := url.get_slice("?", 0).get_file()
+	if result[0] != HTTPRequest.RESULT_SUCCESS:
+		print("Online: %s failed to connect (HTTPRequest result %d)" % [what, result[0]])
+		return {"code": 0, "data": null}
+	var text := (result[3] as PackedByteArray).get_string_from_utf8()
+	if int(result[1]) != 200:
+		# Logged (godot.log) so sign-in problems can be diagnosed; never the request body.
+		print("Online: %s -> HTTP %d %s" % [what, result[1], text.substr(0, 300).replace("\n", " ")])
+	return {"code": int(result[1]), "data": JSON.parse_string(text)}

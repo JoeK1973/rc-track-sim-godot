@@ -1,4 +1,5 @@
-## The in-app menu: track list, speed class, camera, reset, and the controller
+## The game's menus: main menu, single player, sign-in, options, the pause
+## menu while driving, session results, the setup sheet and the controller
 ## setup wizard (port of components/drive/ControllerSetup.tsx). Shown on the
 ## desktop as an overlay and in VR on a panel in front of the player.
 extends PanelContainer
@@ -6,10 +7,13 @@ extends PanelContainer
 const ControllerConfig = preload("res://scripts/controller_config.gd")
 const CarPhysics = preload("res://scripts/car_physics.gd")
 const SetupSheet = preload("res://scripts/setup_sheet.gd")
+const SinglePlayerPage = preload("res://scripts/single_player_page.gd")
 
 ## Asks the main scene to do something: "resume", "reset", "marshal",
-## "track" (index), "open_file", "class" (name), "camera" (mode), "volume", "recentre",
-## "setup" (setup dictionary, after every change on the setup sheet), "quit".
+## "restart", "main_menu", "start" (session dict), "prefs" (single player
+## choices), "open_file", "camera" (mode), "colour", "vr_scale", "volume",
+## "vr", "vr_drive", "recentre", "setup" (setup dictionary, after every change
+## on the setup sheet), "quit".
 signal action(name: String, arg)
 ## The controller bindings were changed and saved.
 signal bindings_changed(bindings: Dictionary)
@@ -29,9 +33,22 @@ const STEP_TEXT := {
 var bindings: Dictionary = {}
 var state: Dictionary = {} # tracks, track_index, speed_class, camera_mode, cameras, in_vr
 
+var client # FirebaseClient, set by the main scene
 var _pages: Dictionary = {}
-var _track_list: ItemList
-var _class_buttons: Dictionary = {}
+var _nav: Array = [] # pages to go back to
+var _single: SinglePlayerPage
+var _account_label: Label
+var _account_button: Button
+var _email: LineEdit
+var _password: LineEdit
+var _signin_status: Label
+var _signin_busy := false
+var _google_button: Button
+var _google_cancel: Button
+var _results_title: Label
+var _results_main: Label
+var _results_detail: RichTextLabel
+var _session_label: Label
 var _camera_buttons: HBoxContainer
 var _recentre_button: Button
 var _vr_button: Button
@@ -77,25 +94,36 @@ func _ready() -> void:
 	var stack := Control.new()
 	stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(stack)
-	for page_name in ["main", "devices", "wizard", "test"]:
+	for page_name in ["home", "signin", "options", "pause", "results", "devices", "wizard", "test"]:
 		var page := VBoxContainer.new()
 		page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		page.add_theme_constant_override("separation", 12)
 		page.visible = false
 		stack.add_child(page)
 		_pages[page_name] = page
-	_build_main(_pages.main)
+	_build_home(_pages.home)
+	_build_signin(_pages.signin)
+	_build_options(_pages.options)
+	_build_pause(_pages.pause)
+	_build_results(_pages.results)
 	_build_devices(_pages.devices)
 	_build_wizard(_pages.wizard)
 	_build_test(_pages.test)
 	var sheet := SetupSheet.new()
-	sheet.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	sheet.visible = false
 	sheet.changed.connect(func(s: Dictionary) -> void: action.emit("setup", s))
-	sheet.done.connect(func() -> void: _show_page("main"))
-	stack.add_child(sheet)
-	_pages["setup"] = sheet
-	_show_page("main")
+	sheet.done.connect(back)
+	_add_page(stack, "setup", sheet)
+	_single = SinglePlayerPage.new()
+	_single.request.connect(_on_single_request)
+	_add_page(stack, "single", _single)
+	_show_page("home")
+
+
+func _add_page(stack: Control, page_name: String, page: Control) -> void:
+	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	page.visible = false
+	stack.add_child(page)
+	_pages[page_name] = page
 
 
 func _make_theme() -> Theme:
@@ -125,6 +153,17 @@ func _make_theme() -> Theme:
 	var bg := StyleBoxFlat.new()
 	bg.bg_color = Color(0.2, 0.22, 0.26)
 	bg.set_corner_radius_all(4)
+	var field := StyleBoxFlat.new()
+	field.bg_color = Color(0.14, 0.15, 0.18)
+	field.border_color = Color(0.32, 0.34, 0.4)
+	field.set_border_width_all(1)
+	field.set_corner_radius_all(6)
+	field.set_content_margin_all(10)
+	var field_focus := field.duplicate()
+	field_focus.border_color = Color(1, 0.7, 0.3)
+	t.set_stylebox("normal", "LineEdit", field)
+	t.set_stylebox("focus", "LineEdit", field_focus)
+	t.set_stylebox("panel", "ItemList", field)
 	t.set_stylebox("fill", "ProgressBar", fill)
 	t.set_stylebox("background", "ProgressBar", bg)
 	return t
@@ -185,67 +224,279 @@ func _show_page(page_name: String) -> void:
 	if page_name == "wizard" or page_name == "test":
 		# Controller buttons pressed during setup mustn't click a focused button.
 		get_viewport().gui_release_focus()
+	if page_name == "devices":
+		_refresh_devices()
 
 
-# --- Main page -------------------------------------------------------------------
+func current_page() -> String:
+	for k in _pages:
+		if _pages[k].visible:
+			return k
+	return ""
 
-func _build_main(p: VBoxContainer) -> void:
-	p.add_child(_label("RC Track Sim", 34, Color.WHITE))
+
+## Opens a page on top of the current one (Back returns to it).
+func go(page_name: String) -> void:
+	_nav.append(current_page())
+	_show_page(page_name)
+
+
+func back() -> void:
+	_show_page(_nav.pop_back() if not _nav.is_empty() else "home")
+
+
+## Opens the menu at a page, forgetting where it was.
+func open(page_name := "home") -> void:
+	_nav.clear()
+	_pad = -1
+	_step = ""
+	_show_page(page_name)
+
+
+func _section(p: Control, text: String) -> void:
+	p.add_child(_label(text, 20, Color(0.7, 0.72, 0.76)))
+
+
+func _spacer(p: Control) -> void:
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	p.add_child(spacer)
+
+
+func _big_button(text: String, on_press: Callable, parent: Control) -> Button:
+	var b := _button(text, on_press, parent)
+	b.custom_minimum_size = Vector2(420, 64)
+	b.add_theme_font_size_override("font_size", 28)
+	return b
+
+
+# --- Main menu ---------------------------------------------------------------------
+
+func _build_home(p: VBoxContainer) -> void:
+	var title := _label("RC Track Sim", 52, Color.WHITE)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	p.add_child(title)
+	var sub := _label("1/10 electric touring car racing", 20, Color(0.7, 0.72, 0.76))
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	p.add_child(sub)
+	_spacer(p)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 14)
+	col.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	p.add_child(col)
+	_big_button("Single player", func() -> void: go("single"), col)
+	var multi := _big_button("Multiplayer  (coming soon)", func() -> void: pass, col)
+	multi.disabled = true
+	var designer := _big_button("Track designer  (coming soon)", func() -> void: pass, col)
+	designer.disabled = true
+	_big_button("Options", func() -> void: go("options"), col)
+	_big_button("Quit", func() -> void: action.emit("quit", null), col)
+	_spacer(p)
+	var acc := _row(p)
+	acc.alignment = BoxContainer.ALIGNMENT_CENTER
+	_account_label = _label("", 18, Color(0.7, 0.72, 0.76))
+	_account_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_account_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	acc.add_child(_account_label)
+	_account_button = _button("", _account_pressed, acc)
+
+
+func _account_pressed() -> void:
+	if client != null and client.is_signed_in():
+		client.sign_out()
+	else:
+		go("signin")
+
+
+func refresh_account() -> void:
+	var signed_in: bool = client != null and client.is_signed_in()
+	_account_label.text = ("Signed in as " + client.display_name()) if signed_in else "Not signed in to rc-track-sim"
+	_account_button.text = "Sign out" if signed_in else "Sign in…"
+	_single.client = client
+	_single.clear_online()
+	_single.refresh()
+
+
+# --- Sign in -------------------------------------------------------------------------
+
+func _build_signin(p: VBoxContainer) -> void:
+	p.add_child(_label("Sign in", 34, Color.WHITE))
+	p.add_child(_label("Use your rc-track-sim website account to drive your own tracks and everyone's public tracks. The game keeps you signed in; your password isn't stored.", 18, Color(0.75, 0.77, 0.8)))
+	var g := _row(p)
+	_google_button = _button("Sign in with Google", _do_google, g)
+	_google_cancel = _button("Cancel", func() -> void: client.cancel_google(), g)
+	_google_cancel.visible = false
+	p.add_child(_label("Opens your web browser at Google's sign-in (take the headset off for this bit in VR), then comes back here.", 16, Color(0.6, 0.62, 0.66)))
+	_section(p, "Or with email and password")
+	_email = LineEdit.new()
+	_email.placeholder_text = "you@example.com"
+	_email.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_EMAIL_ADDRESS
+	p.add_child(_email)
+	_section(p, "Password")
+	_password = LineEdit.new()
+	_password.secret = true
+	_password.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_PASSWORD
+	_password.text_submitted.connect(func(_t: String) -> void: _do_sign_in())
+	p.add_child(_password)
+	var r := _row(p)
+	_button("Sign in", _do_sign_in, r)
+	_button("Forgot password", _do_reset, r)
+	_button("Back", back, r)
+	_signin_status = _label("", 18, Color(1.0, 0.75, 0.45))
+	p.add_child(_signin_status)
+	_spacer(p)
+	p.add_child(_label("No account yet? Register on the website (rc-track-sim.vercel.app).", 16, Color(0.6, 0.62, 0.66)))
+
+
+func _do_sign_in() -> void:
+	if client == null or _signin_busy:
+		return
+	_signin_busy = true
+	_signin_status.text = "Signing in…"
+	var error: String = await client.sign_in(_email.text, _password.text)
+	_signin_busy = false
+	_password.text = ""
+	if error != "":
+		_signin_status.text = error
+		return
+	_signin_status.text = ""
+	refresh_account()
+	back()
+
+
+func _do_google() -> void:
+	if client == null or _signin_busy:
+		return
+	_signin_busy = true
+	_google_cancel.visible = true
+	_google_button.disabled = true
+	_signin_status.text = "Waiting for Google sign-in in your web browser…"
+	var error: String = await client.sign_in_with_google()
+	_signin_busy = false
+	_google_cancel.visible = false
+	_google_button.disabled = false
+	if error != "":
+		_signin_status.text = error
+		return
+	_signin_status.text = ""
+	refresh_account()
+	back()
+
+
+func _do_reset() -> void:
+	if client == null or _signin_busy:
+		return
+	if _email.text.strip_edges() == "":
+		_signin_status.text = "Enter your email first."
+		return
+	_signin_busy = true
+	var error: String = await client.send_password_reset(_email.text)
+	_signin_busy = false
+	_signin_status.text = error if error != "" else "Password reset email sent to %s." % _email.text.strip_edges()
+
+
+# --- Single player -----------------------------------------------------------------
+
+func _on_single_request(what: String, arg) -> void:
+	match what:
+		"back":
+			back()
+		"sign_in":
+			go("signin")
+		"setup":
+			go("setup")
+		_:
+			action.emit(what, arg)
+
+
+# --- Options -------------------------------------------------------------------------
+
+func _build_options(p: VBoxContainer) -> void:
+	p.add_child(_label("Options", 34, Color.WHITE))
+	_section(p, "Graphics")
+	var r := _row(p)
+	_colour_button = _button("", func() -> void: action.emit("colour", null), r)
+	_scale_button = _button("", func() -> void: action.emit("vr_scale", null), r)
+	_size_label = _label("", 17, Color(0.6, 0.62, 0.66))
+	_size_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	p.add_child(_size_label)
+	_vr_button = _button("Enter VR", func() -> void: action.emit("vr", null), _row(p))
+	_section(p, "Sound")
+	_sound_button = _button("", func() -> void: action.emit("volume", null), _row(p))
+	_section(p, "Controls")
+	_button("Controllers…", func() -> void: go("devices"), _row(p))
+	p.add_child(_label("Keyboard: W/↑ throttle, S/↓ brake, A D/← → steer, R reset, C camera, Space marshal, M sound, Esc pause. Gamepads work without setup; transmitter dongles and Arduino joysticks need a one-off setup in Controllers.", 17, Color(0.6, 0.62, 0.66)))
+	_spacer(p)
+	_button("Back", back, _row(p))
+
+
+# --- Pause menu (while driving) ----------------------------------------------------
+
+func _build_pause(p: VBoxContainer) -> void:
+	p.add_child(_label("Paused", 34, Color.WHITE))
+	_session_label = _label("", 19, Color(0.75, 0.77, 0.8))
+	p.add_child(_session_label)
 	var r := _row(p)
 	_button("Resume", func() -> void: action.emit("resume", null), r)
 	_button("Reset car", func() -> void: action.emit("reset", null), r)
 	_button("Marshal", func() -> void: action.emit("marshal", null), r)
 	_recentre_button = _button("Recentre view", func() -> void: action.emit("recentre", null), r)
-
-	p.add_child(_label("Track", 20, Color(0.7, 0.72, 0.76)))
-	_track_list = ItemList.new()
-	_track_list.custom_minimum_size = Vector2(0, 120)
-	_track_list.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_track_list.item_selected.connect(func(i: int) -> void: action.emit("track", i))
-	p.add_child(_track_list)
-	_button("Open track file…", func() -> void: action.emit("open_file", null), _row(p))
-
-	p.add_child(_label("Speed class", 20, Color(0.7, 0.72, 0.76)))
-	r = _row(p)
-	for c in ["beginner", "club", "modified"]:
-		var b := _button(CarPhysics.SPEED_CLASSES[c].label, func() -> void: action.emit("class", c), r)
-		b.toggle_mode = true
-		_class_buttons[c] = b
-
-	p.add_child(_label("Camera", 20, Color(0.7, 0.72, 0.76)))
+	_section(p, "Camera")
 	_camera_buttons = _row(p)
-
-	p.add_child(_label("Display", 20, Color(0.7, 0.72, 0.76)))
+	_spacer(p)
 	r = _row(p)
-	_colour_button = _button("", func() -> void: action.emit("colour", null), r)
-	_scale_button = _button("", func() -> void: action.emit("vr_scale", null), r)
-	_sound_button = _button("", func() -> void: action.emit("volume", null), r)
-	_size_label = _label("", 17, Color(0.6, 0.62, 0.66))
-	_size_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	p.add_child(_size_label)
-
-	var spacer := Control.new()
-	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	p.add_child(spacer)
+	_button("Setup sheet…", func() -> void: go("setup"), r)
+	_button("Options…", func() -> void: go("options"), r)
 	r = _row(p)
-	_button("Setup sheet…", func() -> void: _show_page("setup"), r)
-	_button("Controllers…", func() -> void: _show_page("devices"), r)
-	_vr_button = _button("Enter VR", func() -> void: action.emit("vr", null), r)
-	_button("Quit", func() -> void: action.emit("quit", null), r)
+	_button("Restart session", func() -> void: action.emit("restart", null), r)
+	_button("Main menu", func() -> void: action.emit("main_menu", null), r)
+
+
+# --- Results -------------------------------------------------------------------------
+
+func _build_results(p: VBoxContainer) -> void:
+	_results_title = _label("", 26, Color(0.75, 0.77, 0.8))
+	p.add_child(_results_title)
+	_results_main = _label("", 46, Color.WHITE)
+	p.add_child(_results_main)
+	_results_detail = RichTextLabel.new()
+	_results_detail.bbcode_enabled = true
+	_results_detail.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_results_detail.add_theme_font_size_override("normal_font_size", 20)
+	_results_detail.add_theme_font_size_override("bold_font_size", 21)
+	p.add_child(_results_detail)
+	var r := _row(p)
+	_button("Drive again", func() -> void: action.emit("restart", null), r)
+	_button("Single player", func() -> void:
+		action.emit("main_menu", null)
+		go("single"), r)
+	_button("Main menu", func() -> void: action.emit("main_menu", null), r)
+
+
+## r: {track, minutes, laps, total, best, lap_times: Array, lap_valid: Array}
+func show_results(r: Dictionary) -> void:
+	_results_title.text = "Timed practice · %d min · %s" % [r.minutes, r.track]
+	_results_main.text = "%d lap%s in %.2f" % [r.laps, "" if r.laps == 1 else "s", r.total]
+	var t := ""
+	if r.best != null:
+		t += "[b]Best lap[/b]  %.3f\n" % r.best
+	if r.laps > 0:
+		t += "[b]Average[/b]  %.3f\n" % (r.total / r.laps)
+	t += "\n"
+	for i in r.lap_times.size():
+		var lap_time: float = r.lap_times[i]
+		var best: bool = r.best != null and is_equal_approx(lap_time, r.best)
+		var mark := "  [color=#ffb066]best[/color]" if best else ""
+		if not r.lap_valid[i]:
+			mark = "  [color=#a0a4aa](cut, not counted)[/color]"
+		t += "Lap %d   %.3f%s\n" % [i + 1, lap_time, mark]
+	_results_detail.text = t
+	open("results")
 
 
 ## Called whenever the menu opens or the main scene's state changes.
 func refresh(s: Dictionary) -> void:
 	state = s
-	_track_list.clear()
-	for t in s.tracks:
-		var track_name: String = t.name if String(t.name).strip_edges() != "" else "(unnamed track)"
-		_track_list.add_item("%s   %s × %s m" % [track_name, str(snappedf(t.trackLength, 0.01)), str(snappedf(t.trackWidth, 0.01))])
-	if s.track_index < _track_list.item_count:
-		_track_list.select(s.track_index)
-		_track_list.ensure_current_is_visible()
-	for c in _class_buttons:
-		_class_buttons[c].set_pressed_no_signal(c == s.speed_class)
 	for child in _camera_buttons.get_children():
 		child.queue_free()
 	for mode in s.cameras:
@@ -253,6 +504,7 @@ func refresh(s: Dictionary) -> void:
 		b.toggle_mode = true
 		b.set_pressed_no_signal(mode == s.camera_mode)
 	_recentre_button.visible = s.in_vr
+	_session_label.text = s.get("session_text", "")
 	_vr_drive.set_pressed_no_signal(s.vr_drive)
 	_colour_button.text = "Colours: " + s.colour
 	_scale_button.text = "VR resolution: " + s.vr_scale
@@ -260,6 +512,10 @@ func refresh(s: Dictionary) -> void:
 	_size_label.text = s.vr_size
 	if s.has("setup"):
 		_pages.setup.set_setup(s.setup)
+	_single.local_tracks = s.tracks
+	if s.has("prefs"):
+		_single.prefs = s.prefs.duplicate()
+	_single.refresh()
 	if s.in_vr:
 		_vr_button.text = "Exit VR (desktop)"
 		_vr_button.tooltip_text = ""
@@ -270,12 +526,6 @@ func refresh(s: Dictionary) -> void:
 		# Godot can only start OpenXR when the app starts.
 		_vr_button.text = "Enter VR (restarts)"
 		_vr_button.tooltip_text = "No headset was found when the sim started, so it restarts with the same track and settings. Start Virtual Desktop or SteamVR first."
-
-
-func open() -> void:
-	_show_page("main")
-	_pad = -1
-	_step = ""
 
 
 ## True while the wizard is listening to a controller (its input must not drive).
@@ -301,7 +551,7 @@ func _build_devices(p: VBoxContainer) -> void:
 	_vr_drive.toggled.connect(func(on: bool) -> void: action.emit("vr_drive", on))
 	p.add_child(_vr_drive)
 	p.add_child(_label("Off: the VR controllers only open the menu (left Y) and point at it.", 17, Color(0.6, 0.62, 0.66)))
-	_button("Back", func() -> void: _show_page("main"), _row(p))
+	_button("Back", back, _row(p))
 
 
 func _refresh_devices() -> void:

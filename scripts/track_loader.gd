@@ -17,6 +17,11 @@ static func load_file(path: String) -> Array:
 	if data == null:
 		push_warning("Not valid JSON: %s" % path)
 		return []
+	return from_data(data)
+
+
+## Same, from already-parsed JSON (e.g. a Firestore response).
+static func from_data(data) -> Array:
 	var out: Array = []
 	_collect(data, out)
 	return out
@@ -81,6 +86,12 @@ static func normalise(data: Dictionary):
 		"rostrum": rostrum,
 		"directionArrow": arrow,
 		"pieces": clean,
+		# Website metadata, when the track came from Firestore.
+		"id": str(data.get("id", "")),
+		"owner": str(data.get("ownerUsername", "") if data.get("ownerUsername") else data.get("ownerName", "") if data.get("ownerName") else ""),
+		"official": data.get("officialClubTrack") == true,
+		"club": str(data.get("officialClubName", "")) if data.get("officialClubName") != null else "",
+		"updated": str(data.get("updatedAt", "")) if data.get("updatedAt") != null else "",
 	}
 
 

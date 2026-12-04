@@ -1,3 +1,4 @@
 .godot/
 *.import.bak
 /build/
+/data/google_oauth.json

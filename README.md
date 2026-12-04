@@ -1,9 +1,9 @@
 # RC Track Sim: Godot prototype
 
-A standalone desktop + OpenXR version of the drive simulator in the web app
-(`rc-track-sim/components/drive/`). It's an evaluation prototype: is a native
-app smoother and better-looking in VR than the browser? It shares no code at
-run time with the web repo and doesn't touch Firebase or the live site.
+A standalone desktop + OpenXR game built from the drive simulator in the web
+app (`rc-track-sim/components/drive/`). It shares no code with the web repo at
+run time; it signs in to the same rc-track-sim account and reads the same
+tracks from Firebase (read-only so far).
 
 ## Running it
 
@@ -13,7 +13,7 @@ project uses the Forward+ renderer.
 
 1. Open the Godot project manager, click Import, choose `project.godot` in this folder.
    The first open imports the textures and models (about a minute).
-2. Desktop: press F5 (Run). The sample track loads.
+2. Desktop: press F5 (Run). The main menu opens (see Game flow below).
 3. VR: start Virtual Desktop (or SteamVR) so its OpenXR runtime is active,
    *then* run the project. If an OpenXR runtime is found the app goes straight
    into the headset; otherwise it runs on the desktop.
@@ -30,19 +30,81 @@ godot --path . -- --track=C:/path/to/rc-tracks.json --index=0 --class=club
 godot --path . --xr-mode off          # force desktop even with a headset
 ```
 
-Development aids: `-- --screenshot=out.png [--drive=1.5] [--camera=chase]`
-saves a frame and quits; `--menu=main|devices|wizard|setup` opens the menu at start;
+`--track` loads that file's tracks into "This computer" in Single player.
+Development aids: `--practice` skips the menus and starts open practice on
+the loaded track; `-- --screenshot=out.png [--drive=1.5] [--camera=chase]`
+saves a frame and quits (also starts practice);
+`--menu=home|single|options|pause|signin|setup|devices|wizard` opens that page;
 `--setup=setup.json` loads a setup file instead of the last one used.
 
-## Menu and controller setup
+## Game flow
 
-**Esc** or **Tab** (gamepad **Start**, VR **left Y**) opens the menu: track
-list, open a track file, speed class, camera, reset/marshal, recentre (VR),
-**Enter VR / Exit VR**, **Colours** (tone mapping: Vivid, which matches the web
+- **Main menu**: Single player, Multiplayer and Track designer (both coming
+  later), Options, Quit, and your rc-track-sim account (Sign in / Sign out).
+- **Single player**: pick a track from **This computer** (the open track
+  file; *Open track file…* loads another), **My tracks** or **Public tracks**
+  (your website account's tracks and everyone's public ones, searchable by
+  track or creator name; official club tracks are marked ★). Choose
+  **Open practice** (no limit) or **Timed practice** (1–30 min), the speed
+  class, and the **Setup sheet…**, then **Start**. The car waits on the line
+  for a 3-2-1-GO with beeps.
+- **Timed practice**: the clock starts at GO; when it runs out you finish the
+  lap you're on, and the results show e.g. **"18 laps in 303.45"** (laps
+  completed, total time from GO to your last crossing), best and average lap
+  and every lap (cut laps shown, not counted). Drive again, back to Single
+  player, or the main menu.
+- **Pause** (Esc / Tab, pad Start, VR left Y while driving): resume, reset,
+  marshal, recentre (VR), camera, setup sheet, options, restart the session,
+  main menu. In the menus the same key goes back a page.
+- **Options**: graphics (colours, VR resolution, Enter/Exit VR), sound
+  volume, controls (controller setup).
+
+Your choices (track source, session type, minutes, class) are remembered.
+
+## Account and website tracks
+
+**Sign in…** (main menu, or in Single player) takes the email and password of
+your rc-track-sim website account; the game talks to the same Firebase
+project (`data/firebase.json`: the project's public web config, the same as
+the website ships) with the same access rules, through Firebase's REST APIs
+(`scripts/firebase_client.gd`). The password is only sent to Firebase's
+sign-in; the game keeps just a refresh token in
+`%APPDATA%\Godotpp_userdata\RC Track Sim (Godot prototype)ccount.json` so
+you stay signed in (Sign out deletes it). **Forgot password** sends the
+website's reset email. Track lists are cached in `cache/` there, so they
+still work offline. Sign-in errors from the server are written to the game's
+log (`logs/godot.log` in the same folder), never the password.
+
+### Google sign-in
+
+Accounts made with "Sign in with Google" on the website have no password, so
+they use **Sign in with Google**: the game opens your web browser at Google's
+own sign-in page; Google sends the result back to a one-off address on your PC
+(`http://127.0.0.1:<random port>`, protected with PKCE), and the game exchanges
+it for a Firebase sign-in (`accounts:signInWithIdp`), the same account as on
+the website. In VR, take the headset off for the browser part (or use Virtual
+Desktop's desktop view).
+
+One-time setup, because a desktop app needs its own Google OAuth client:
+
+1. Open https://console.cloud.google.com/apis/credentials and pick the
+   project **rc-track-sim-2519** (the Firebase project).
+2. **Create credentials → OAuth client ID**, application type **Desktop app**,
+   name it e.g. "RC Track Sim game", **Create**.
+3. Copy `data/google_oauth.example.json` to `data/google_oauth.json` and paste
+   the **Client ID** and **Client secret** in. (Google treats a desktop app's
+   secret as not confidential; the file is git-ignored anyway.)
+4. If signing in then fails with an "audience" or "invalid IdP response"
+   error: Firebase console → Authentication → Sign-in method → Google →
+   **Safelist client IDs from external projects** → add the same Client ID.
+
+## Options and controller setup
+
+**Options** has **Enter VR / Exit VR**, **Colours** (tone mapping: Vivid, which matches the web
 sim's Neutral, or ACES / Filmic / AgX to compare), **VR resolution** (render
 scale over what the headset runtime recommends: 100–175%; shows the size per
 eye; if a change doesn't show straight away, restart), **Sound** (100/75/50/25%/off;
-**M** toggles it while driving), **Setup sheet…** and **Controllers…**.
+**M** toggles it while driving) and **Controllers…**.
 Display and sound choices are kept in `settings.json` next to the controller setups. The car waits (and goes quiet) while the menu is open. In VR the menu is a
 panel in front of you: point with either controller and pull the trigger to
 click (the thumbstick scrolls), or use the PC's mouse, which moves an orange
@@ -127,9 +189,10 @@ to regenerate `data/setup_fields.json`.
 
 ## Getting your own tracks in
 
-- In the app press **O** and pick a JSON file; **PgUp/PgDn** switches between
-  tracks if the file holds several.
-- To export your saved designs: open rc-track-sim.vercel.app, sign in, press
+- Simplest: sign in (above) and pick from **My tracks** in Single player.
+- Or in Single player → This computer → **Open track file…** and pick a JSON
+  file; every track in the file is listed.
+- To export your saved designs to a file: open rc-track-sim.vercel.app, sign in, press
   F12 → Console, paste `tools/export_tracks_console.js` and press Enter. It
   downloads `rc-tracks.json` with every track you own (it uses your own
   sign-in token and the normal Firestore access rules; the web app isn't
@@ -143,8 +206,8 @@ to regenerate `data/setup_fields.json`.
 
 | | |
 |---|---|
-| Keyboard | Esc/Tab menu, W/↑ throttle, S/↓ brake, A/D or ←/→ steer, Space marshal, R reset, C camera, 1/2/3 speed class (Beginner/Club/Modified), O open track, M sound on/off, G toggle SDFGI, H hide help |
-| Gamepad (any SDL-recognised pad) | RT throttle, LT brake, left stick steer, right stick fwd/back throttle/brake, B reset, Y camera, Start menu |
+| Keyboard | Esc/Tab pause (back in menus), W/↑ throttle, S/↓ brake, A/D or ←/→ steer, Space marshal, R reset, C camera, M sound on/off, G toggle SDFGI, H hide help |
+| Gamepad (any SDL-recognised pad) | RT throttle, LT brake, left stick steer, right stick fwd/back throttle/brake, B reset, Y camera, Start pause |
 | Set-up controllers (Arduino, dongles) | Steering, throttle, brake, reset and camera buttons as calibrated in Controllers… |
 | VR controllers | Left Y menu; point and trigger to click in the menu. Driving with them is off by default (so they can't fight a transmitter); turn on "Drive with the VR controllers" in Controllers… for: right trigger throttle, left trigger brake, thumbstick steer, A/X reset, right B camera |
 
@@ -195,16 +258,16 @@ step count per frame is exactly the web sim's at any headset refresh rate.
   weighting, but Godot's own shadow maps do the depth tests (four directional lights per round in
   a private scene, summed into a float texture). It bakes over the first second after a track
   loads (about 50 frames) and is then applied to the floor and carpet as ambient occlusion.
-- **Menu**: a small native menu (tracks, class, camera, controllers), not the
-  web sim's full menu. Godot uses SDL's gamepad database instead of the
+- **Menus**: the game's own (main menu, single player, pause, options), not
+  the web sim's menu; timed practice and results are new. Godot uses SDL's gamepad database instead of the
   browser's "standard" mapping to decide which pads work without setup.
   Controller setups are stored separately from the web sim's (browser storage).
 - The **top camera hides the roof** (beams, lamps, backboards), which would
   otherwise block the view from above the 7.5 m ceiling.
 - The four `*_diff.jpg` photo textures had their embedded ICC colour profile
   block stripped (Godot's JPEG loader rejects it); the pixels are unchanged.
-- Not ported yet: online rooms, remote cars, race grid/countdown,
-  setup sheet export/import.
+- Not ported yet: online rooms, remote cars, the race grid, setup sheet
+  export/import.
 
 ## Rebaking the livery
 

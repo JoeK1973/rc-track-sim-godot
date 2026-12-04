@@ -1,0 +1,5 @@
+{
+  "_note": "Public Firebase web config of the rc-track-sim project (the same values the website ships to every browser). Not a secret: Firestore security rules protect the data.",
+  "apiKey": "AIzaSyAfkPD70aQIHckEpWFvsvojNijTPy6afU8",
+  "projectId": "rc-track-sim-2519"
+}

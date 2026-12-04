@@ -16,6 +16,7 @@ const Menu = preload("res://scripts/menu.gd")
 const CarAudio = preload("res://scripts/car_audio.gd")
 const TimingBoard = preload("res://scripts/timing_board.gd")
 const GroundBake = preload("res://scripts/ground_bake.gd")
+const FirebaseClient = preload("res://scripts/firebase_client.gd")
 
 const PHYSICS_DT := 1.0 / 500.0
 const ROSTRUM_HEIGHT := HallBuilder.ROSTRUM_HEIGHT
@@ -43,6 +44,8 @@ var help_label: Label
 var car_visual: CarVisual
 var board: TimingBoard
 var audio: CarAudio
+var client: FirebaseClient
+var beeper: AudioStreamPlayer
 
 var xr_interface: XRInterface
 var in_vr := false
@@ -100,6 +103,7 @@ var hud_timer := 0.0
 var toast_timer := 0.0
 var file_dialog: FileDialog
 var autopilot := false
+var help_shown := true
 
 # Menu: an overlay on the desktop, a panel in front of the player in VR.
 var menu: Menu
@@ -122,7 +126,22 @@ const SETTINGS_PATH := "user://settings.json"
 const COLOUR_MODES := ["linear", "aces", "filmic", "agx"]
 const COLOUR_LABELS := {"linear": "Vivid (like web)", "aces": "ACES", "filmic": "Filmic", "agx": "AgX (soft)"}
 const VR_SCALES := [1.0, 1.25, 1.5, 1.75]
-var settings := {"colour": "linear", "vr_scale": 1.0, "vr_drive": false, "volume": 1.0}
+var settings := {"colour": "linear", "vr_scale": 1.0, "vr_drive": false, "volume": 1.0,
+	"single": {"source": "local", "mode": "open", "minutes": 5, "speed_class": "club"}}
+
+# Session -----------------------------------------------------------------------
+## "none" (main menu, the car parked behind it), "open" or "timed" practice.
+var session_mode := "none"
+var session := {} # what Start was pressed with: {track, mode, minutes, speed_class}
+## "countdown" → "running" → (timed) "final" (time's up, finishing the lap) → "done"
+var session_state := "running"
+var countdown := 0.0
+var go_time := 0.0
+var end_time := INF
+var lap_times: Array = []
+var lap_counted: Array = []
+var current_track: Dictionary = {}
+const SESSION_TRACK_PATH := "user://cache/session_track.json"
 const VOLUMES := [1.0, 0.75, 0.5, 0.25, 0.0]
 const CURRENT_SETUP_PATH := "user://current_setup.json"
 
@@ -133,9 +152,17 @@ func _ready() -> void:
 	_start_xr()
 	bindings = ControllerConfig.load_bindings()
 	_build_menu()
+	client = FirebaseClient.new()
+	add_child(client)
+	menu.client = client
+	client.account_changed.connect(menu.refresh_account)
+	menu.refresh_account()
 	audio = CarAudio.new()
 	add_child(audio)
+	beeper = AudioStreamPlayer.new()
+	add_child(beeper)
 	_apply_volume()
+	speed_class = settings.single.speed_class
 	var args := _args()
 	# --setup=file for testing; otherwise the setup last made on the setup sheet.
 	var setup_path: String = args.get("setup", CURRENT_SETUP_PATH)
@@ -148,12 +175,18 @@ func _ready() -> void:
 	_open_track_file(path, int(args.get("index", "0")))
 	if args.has("camera") and args["camera"] in (VR_CAMERAS if in_vr else DESKTOP_CAMERAS):
 		camera_mode = args["camera"]
-	if args.has("menu"): # development aid: --menu=main|devices|wizard|setup
-		_set_menu(true)
-		if args["menu"] == "setup":
-			menu._show_page("setup")
-		elif args["menu"] == "devices":
-			menu._show_page("devices")
+	# Straight into open practice for the development aids (screenshots,
+	# --practice, restarting into VR mid-session); otherwise the main menu.
+	if args.has("practice") or args.has("screenshot") or args.has("drive"):
+		_start_session({"track": tracks[track_index], "mode": "open", "minutes": 5, "speed_class": speed_class}, false)
+	elif not args.has("menu"):
+		_set_menu(true, "home")
+	if args.has("menu"): # development aid: --menu=home|single|options|pause|setup|devices|wizard
+		if args["menu"] == "pause":
+			_start_session({"track": tracks[track_index], "mode": "open", "minutes": 5, "speed_class": speed_class}, false)
+		_set_menu(true, "home")
+		if args["menu"] in ["single", "options", "pause", "setup", "devices", "signin"]:
+			menu.go(args["menu"])
 		elif args["menu"] == "wizard" and not Input.get_connected_joypads().is_empty():
 			menu._start_setup(Input.get_connected_joypads()[0])
 	if args.has("screenshot"):
@@ -208,6 +241,11 @@ func _load_settings() -> void:
 			settings.colour = data.colour
 		if data.get("volume") is float:
 			settings.volume = clampf(data.volume, 0.0, 1.0)
+		if data.get("single") is Dictionary:
+			for k in settings.single:
+				if data.single.has(k) and typeof(data.single[k]) == typeof(settings.single[k]) or (k == "minutes" and data.single.get(k) is float):
+					settings.single[k] = data.single[k]
+			settings.single.minutes = int(settings.single.minutes)
 		if data.get("vr_drive") is bool:
 			settings.vr_drive = data.vr_drive
 		if data.get("vr_scale") is float:
@@ -329,10 +367,9 @@ func _build_scene_graph() -> void:
 	help_label.add_theme_font_size_override("font_size", 15)
 	help_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	help_label.add_theme_constant_override("outline_size", 5)
-	help_label.text = "Esc/Tab menu (tracks, speed class, camera, controller setup) · W/↑ throttle · S/↓ brake · A D/← → steer\n" \
-		+ "Space marshal · R reset · C camera · 1/2/3 speed class · O open track JSON · PgUp/PgDn next track · M sound · G SDFGI · H hide help\n" \
-		+ "Gamepad: RT throttle, LT brake, left stick steer, B reset, Y camera, Start menu\n" \
-		+ "VR: right trigger throttle, left trigger brake, stick steer, A/X reset, B camera, left Y menu"
+	help_label.text = "Esc/Tab pause · W/↑ throttle · S/↓ brake · A D/← → steer · Space marshal · R reset · C camera · M sound · H hide help\n" \
+		+ "Gamepad: RT throttle, LT brake, left stick steer, B reset, Y camera, Start pause\n" \
+		+ "VR: right trigger throttle, left trigger brake, stick steer, A/X reset, B camera, left Y pause"
 	layer.add_child(help_label)
 
 
@@ -417,11 +454,20 @@ func _restart_args() -> PackedStringArray:
 		engine_args.append(a)
 	var user_args: PackedStringArray = []
 	for a in OS.get_cmdline_user_args():
-		if a == "--desktop" or a.begins_with("--track=") or a.begins_with("--index=") 				or a.begins_with("--class=") or a.begins_with("--camera=") or a.begins_with("--menu="):
+		if a == "--desktop" or a == "--practice" or a.begins_with("--track=") or a.begins_with("--index=") \
+				or a.begins_with("--class=") or a.begins_with("--camera=") or a.begins_with("--menu="):
 			continue
 		user_args.append(a)
-	user_args.append("--track=" + ProjectSettings.globalize_path(track_path))
-	user_args.append("--index=%d" % track_index)
+	if session_mode != "none" and not current_track.is_empty():
+		# Back into practice on the same track (it may have come from the website).
+		var f := FileAccess.open(SESSION_TRACK_PATH, FileAccess.WRITE)
+		f.store_string(JSON.stringify(current_track))
+		f.close()
+		user_args.append("--track=" + ProjectSettings.globalize_path(SESSION_TRACK_PATH))
+		user_args.append("--practice")
+	else:
+		user_args.append("--track=" + ProjectSettings.globalize_path(track_path))
+		user_args.append("--index=%d" % track_index)
 	user_args.append("--class=" + speed_class)
 	if VR_CAMERAS.has(camera_mode):
 		user_args.append("--camera=" + camera_mode)
@@ -541,14 +587,18 @@ func _menu_state() -> Dictionary:
 		"vr_size": _vr_size_text(),
 		"vr_drive": settings.vr_drive,
 		"setup": setup,
+		"prefs": settings.single,
+		"session_text": _session_text(),
 	}
 
 
-func _set_menu(open: bool) -> void:
+## page: open the menu at that page; "" keeps the page it's on.
+func _set_menu(open: bool, page := "") -> void:
 	menu_open = open
 	_apply_volume() # quiet while the car waits
 	if open:
-		menu.open()
+		if page != "":
+			menu.open(page)
 		menu.refresh(_menu_state())
 	vr_panel.visible = open and in_vr
 	laser.visible = false
@@ -587,16 +637,21 @@ func _on_menu_action(what: String, arg) -> void:
 		"marshal":
 			_marshal()
 			_set_menu(false)
-		"track":
-			if int(arg) != track_index:
-				track_index = int(arg)
-				_build_world(tracks[track_index])
-			_set_menu(false)
+		"start":
+			_start_session(arg)
+		"restart":
+			if not session.is_empty():
+				_start_session(session)
+		"main_menu":
+			session_mode = "none"
+			_reset_car()
+			_set_menu(true, "home")
+		"prefs":
+			settings.single = arg.duplicate()
+			speed_class = settings.single.speed_class
+			_save_settings()
 		"open_file":
 			_open_dialog()
-		"class":
-			_set_class(arg)
-			menu.refresh(_menu_state())
 		"camera":
 			camera_mode = arg
 			cam_initialised = false
@@ -716,6 +771,7 @@ func _open_track_file(path: String, index := 0) -> void:
 
 
 func _build_world(track: Dictionary) -> void:
+	current_track = track
 	_join_field_thread()
 	if world != null:
 		world.queue_free()
@@ -869,8 +925,15 @@ func _process(delta: float) -> void:
 	var input := _read_input(dt)
 
 	car.impact = 0.0
-	# The car waits while the menu is open.
-	accumulator = 0.0 if menu_open else accumulator + dt
+	_update_session(dt)
+	# The driving HUD only while driving (not behind the main menu).
+	var driving := session_mode != "none"
+	hud.visible = driving
+	help_label.visible = driving and help_shown
+	vr_hud.visible = driving
+	# The car waits while the menu is open, and on the grid until "GO".
+	var held := menu_open or session_state == "countdown" or session_mode == "none"
+	accumulator = 0.0 if held else accumulator + dt
 	if menu_open and in_vr:
 		_update_vr_pointer()
 	while accumulator >= PHYSICS_DT:
@@ -959,24 +1022,15 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_R:
-				_reset_car()
-				_toast("Reset")
+				if session_mode != "none" and not menu_open:
+					_reset_car()
+					_toast("Reset")
 			KEY_C:
-				_cycle_camera()
+				if session_mode != "none" and not menu_open:
+					_cycle_camera()
 			KEY_SPACE:
-				_marshal()
-			KEY_1:
-				_set_class("beginner")
-			KEY_2:
-				_set_class("club")
-			KEY_3:
-				_set_class("modified")
-			KEY_O:
-				_open_dialog()
-			KEY_PAGEDOWN:
-				_next_track(1)
-			KEY_PAGEUP:
-				_next_track(-1)
+				if session_mode != "none" and not menu_open:
+					_marshal()
 			KEY_G:
 				env.sdfgi_enabled = not env.sdfgi_enabled
 				_toast("SDFGI " + ("on" if env.sdfgi_enabled else "off"))
@@ -986,9 +1040,25 @@ func _unhandled_input(event: InputEvent) -> void:
 				_save_settings()
 				_toast("Sound " + ("off" if float(settings.volume) <= 0.0 else "on"))
 			KEY_H:
-				help_label.visible = not help_label.visible
+				help_shown = not help_shown
 			KEY_ESCAPE, KEY_TAB:
-				_set_menu(not menu_open)
+				_menu_key()
+
+
+## Esc / Tab / pad Start / VR left Y: pause and resume while driving; in the
+## menus, back a page.
+func _menu_key() -> void:
+	if not menu_open:
+		if session_mode != "none":
+			_set_menu(true, "pause")
+		return
+	match menu.current_page():
+		"pause":
+			_set_menu(false)
+		"home", "results", "wizard", "test":
+			pass
+		_:
+			menu.back()
 
 
 func _set_class(c: String) -> void:
@@ -1011,7 +1081,10 @@ func _open_dialog() -> void:
 		file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 		file_dialog.filters = PackedStringArray(["*.json ; Track JSON"])
 		file_dialog.use_native_dialog = true
-		file_dialog.file_selected.connect(func(p: String) -> void: _open_track_file(p, 0))
+		file_dialog.file_selected.connect(func(p: String) -> void:
+			_open_track_file(p, 0)
+			if menu_open:
+				menu.refresh(_menu_state()))
 		add_child(file_dialog)
 	file_dialog.popup_centered_ratio(0.6)
 
@@ -1044,9 +1117,9 @@ func _read_input(dt: float) -> Array:
 	for id in Input.get_connected_joypads():
 		if Input.is_joy_known(id) and not bindings.has(ControllerConfig.device_key(id)):
 			if _edge("pad%d-menu" % id, Input.is_joy_button_pressed(id, JOY_BUTTON_START)):
-				_set_menu(not menu_open)
+				_menu_key()
 	if in_vr and left_ctrl.get_is_active() and _edge("left-b", left_ctrl.is_button_pressed(&"by_button")):
-		_set_menu(not menu_open) # left Y opens the menu, as in the web sim
+		_menu_key() # left Y opens the menu, as in the web sim
 	if menu_open or (file_dialog != null and file_dialog.visible):
 		return [0.0, 0.0, 0.0]
 	# Keyboard (steering ramps in like a servo rather than snapping).
@@ -1251,8 +1324,11 @@ func _update_laps() -> void:
 			if lap_start == null:
 				lap_start = sim_time
 				lap_valid = true
+				_line_crossed()
 			elif sim_time - lap_start > 2.0:
 				var time: float = sim_time - lap_start
+				lap_times.append(time)
+				lap_counted.append(lap_valid)
 				if lap_valid:
 					laps += 1
 					last_lap = time
@@ -1264,6 +1340,7 @@ func _update_laps() -> void:
 					_toast("Lap not counted")
 				lap_start = sim_time
 				lap_valid = true
+				_line_crossed()
 		elif previous_side >= 0.0 and side < 0.0 and lap_start != null:
 			lap_valid = false
 	previous_side = side
@@ -1289,9 +1366,10 @@ func _update_hud() -> void:
 	if not built.has_start_line:
 		timing = "No start line (add a direction arrow in the designer for lap timing)"
 	var speed := absf(car.forwardSpeed) * 3.6
-	hud.text = "%s\n%.0f km/h   %s   %s camera%s" % [timing, speed, CarPhysics.SPEED_CLASSES[speed_class].label,
+	var line := _session_text()
+	hud.text = "%s%s\n%.0f km/h   %s   %s camera%s" % [line + "   " if line != "" else "", timing, speed, CarPhysics.SPEED_CLASSES[speed_class].label,
 		CAMERA_LABELS[camera_mode], "   VR" if in_vr else ""]
-	vr_hud.text = "%.0f km/h\n%s\nBest %s" % [speed, _format_time(current), _format_time(best_lap)]
+	vr_hud.text = "%s%.0f km/h\n%s\nBest %s" % [line + "\n" if line != "" else "", speed, _format_time(current), _format_time(best_lap)]
 
 
 func _toast(message: String) -> void:
@@ -1299,3 +1377,105 @@ func _toast(message: String) -> void:
 		return
 	toast_label.text = message
 	toast_timer = 1.6
+
+
+# --- Sessions (open / timed practice) -------------------------------------------------
+
+## Starts practice: {track, mode "open"|"timed", minutes, speed_class}.
+## countdown: the 3-2-1-GO start (off for the development aids).
+func _start_session(cfg: Dictionary, with_countdown := true) -> void:
+	session = cfg.duplicate()
+	session_mode = cfg.mode
+	speed_class = cfg.speed_class
+	if cfg.track != current_track:
+		_build_world(cfg.track)
+	_reset_car()
+	laps = 0
+	last_lap = null
+	best_lap = null
+	lap_times = []
+	lap_counted = []
+	end_time = INF
+	session_state = "countdown" if with_countdown else "running"
+	countdown = 3.0
+	if not with_countdown:
+		go_time = sim_time
+		if session_mode == "timed":
+			end_time = go_time + cfg.minutes * 60.0
+	_set_menu(false)
+	if with_countdown:
+		_beep(880.0, 0.15)
+		_toast("3")
+
+
+func _update_session(dt: float) -> void:
+	if session_mode == "none" or menu_open:
+		return
+	if session_state == "countdown":
+		var before := ceili(countdown)
+		countdown -= dt
+		if countdown <= 0.0:
+			session_state = "running"
+			go_time = sim_time
+			end_time = go_time + session.minutes * 60.0 if session_mode == "timed" else INF
+			_beep(1320.0, 0.5)
+			_toast("GO!")
+		elif ceili(countdown) != before:
+			_beep(880.0, 0.15)
+			_toast(str(ceili(countdown)))
+	elif session_state == "running" and sim_time >= end_time:
+		session_state = "final"
+		_beep(1100.0, 0.25)
+		_toast("Time! Finish your lap")
+
+
+## The car crossed the start/finish line (forwards).
+func _line_crossed() -> void:
+	if session_mode == "timed" and session_state == "final":
+		session_state = "done"
+		_beep(1320.0, 0.8)
+		var track_name: String = str(current_track.get("name", ""))
+		menu.show_results({
+			"track": track_name if track_name.strip_edges() != "" else "(unnamed track)",
+			"minutes": session.minutes, "laps": laps, "total": sim_time - go_time,
+			"best": best_lap, "lap_times": lap_times.duplicate(), "lap_valid": lap_counted.duplicate(),
+		})
+		_set_menu(true)
+
+
+func _session_text() -> String:
+	match session_mode:
+		"open":
+			return "Open practice" if session_state != "countdown" else "Get ready…"
+		"timed":
+			match session_state:
+				"countdown":
+					return "Timed practice · get ready…"
+				"running":
+					var left := maxf(0.0, end_time - sim_time)
+					return "Timed practice · %d:%02d left" % [floori(left / 60.0), floori(fmod(left, 60.0))]
+				"final":
+					return "Timed practice · FINAL LAP"
+				"done":
+					return "Timed practice · finished"
+	return ""
+
+
+## A short start-light beep.
+func _beep(freq: float, length: float) -> void:
+	if float(settings.volume) <= 0.0:
+		return
+	var rate := 22050
+	var n := int(rate * length)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in n:
+		var amp := minf(1.0, minf(i / 200.0, (n - i) / 400.0))
+		var v := int(sin(TAU * freq * i / rate) * amp * 0.35 * float(settings.volume) * 32767.0)
+		data.encode_s16(i * 2, v)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.data = data
+	beeper.stream = wav
+	beeper.play()

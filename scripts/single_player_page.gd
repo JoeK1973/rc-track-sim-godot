@@ -1,0 +1,262 @@
+## Single player: pick a track (this computer, your website tracks or public
+## tracks), open or timed practice, speed class, setup sheet, then Start.
+## A page of the in-app menu, so it works on the desktop and on the VR panel.
+extends VBoxContainer
+
+const CarPhysics = preload("res://scripts/car_physics.gd")
+
+## "start" ({track, mode, minutes, speed_class}), "prefs" (the choices, to
+## remember), "open_file", "sign_in", "setup", "back".
+signal request(what: String, arg)
+
+const SOURCES := {"local": "This computer", "mine": "My tracks", "public": "Public tracks"}
+const DIM := Color(0.62, 0.64, 0.68)
+const MINUTES := [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20, 30]
+
+var client # FirebaseClient
+var local_tracks: Array = []
+var prefs := {"source": "local", "mode": "open", "minutes": 5, "speed_class": "club"}
+
+var _online := {"mine": null, "public": null} # fetched lists (null = not yet)
+var _shown: Array = [] # tracks in the list, in order
+var _loading := ""
+var _status_text := ""
+var _source_buttons := {}
+var _mode_buttons := {}
+var _class_buttons := {}
+var _list: ItemList
+var _search: LineEdit
+var _status: Label
+var _sign_in: Button
+var _open_file: Button
+var _refresh: Button
+var _minutes: Label
+var _minutes_row: HBoxContainer
+var _start: Button
+
+
+func _ready() -> void:
+	add_theme_constant_override("separation", 10)
+	var top := _row(self)
+	var title := _label("Single player", 32, Color.WHITE)
+	title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	top.add_child(title)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(spacer)
+	_button("Back", func() -> void: request.emit("back", null), top)
+
+	var src := _row(self)
+	for key in SOURCES:
+		var b := _button(SOURCES[key], func() -> void: _set_source(key), src)
+		b.toggle_mode = true
+		_source_buttons[key] = b
+
+	var tools := _row(self)
+	_search = LineEdit.new()
+	_search.placeholder_text = "Search by track or creator"
+	_search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_search.clear_button_enabled = true
+	_search.text_changed.connect(func(_t: String) -> void: _fill_list())
+	tools.add_child(_search)
+	_open_file = _button("Open track file…", func() -> void: request.emit("open_file", null), tools)
+	_refresh = _button("Refresh", func() -> void: _fetch(prefs.source), tools)
+	_sign_in = _button("Sign in…", func() -> void: request.emit("sign_in", null), tools)
+
+	_list = ItemList.new()
+	_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_list.custom_minimum_size = Vector2(0, 200)
+	_list.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_list.item_selected.connect(func(_i: int) -> void: _update_start())
+	_list.item_activated.connect(func(_i: int) -> void: _start_pressed())
+	add_child(_list)
+	_status = _label("", 17, DIM)
+	add_child(_status)
+
+	var mode := _row(self)
+	mode.add_child(_caption("Session"))
+	for m in [["open", "Open practice"], ["timed", "Timed practice"]]:
+		var b := _button(m[1], func() -> void: _set_pref("mode", m[0]), mode)
+		b.toggle_mode = true
+		_mode_buttons[m[0]] = b
+	_minutes_row = HBoxContainer.new()
+	_minutes_row.add_theme_constant_override("separation", 4)
+	mode.add_child(_minutes_row)
+	_button("−", func() -> void: _step_minutes(-1), _minutes_row)
+	_minutes = _label("", 20)
+	_minutes.custom_minimum_size = Vector2(80, 0)
+	_minutes.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_minutes.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_minutes_row.add_child(_minutes)
+	_button("+", func() -> void: _step_minutes(1), _minutes_row)
+
+	var cls := _row(self)
+	cls.add_child(_caption("Speed class"))
+	for c in ["beginner", "club", "modified"]:
+		var b := _button(CarPhysics.SPEED_CLASSES[c].label, func() -> void: _set_pref("speed_class", c), cls)
+		b.toggle_mode = true
+		_class_buttons[c] = b
+
+	var bottom := _row(self)
+	_button("Setup sheet…", func() -> void: request.emit("setup", null), bottom)
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom.add_child(gap)
+	_start = _button("Start", _start_pressed, bottom)
+	_start.custom_minimum_size = Vector2(180, 0)
+	refresh()
+
+
+func _label(text: String, size := 20, color := Color(0.92, 0.92, 0.92)) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return l
+
+
+func _caption(text: String) -> Label:
+	var l := _label(text, 18, DIM)
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	l.custom_minimum_size = Vector2(118, 0)
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	return l
+
+
+func _button(text: String, on_press: Callable, parent: Control) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.pressed.connect(on_press)
+	parent.add_child(b)
+	return b
+
+
+func _row(parent: Control) -> HBoxContainer:
+	var r := HBoxContainer.new()
+	r.add_theme_constant_override("separation", 8)
+	parent.add_child(r)
+	return r
+
+
+## Shows the current choices and track list (on open, and after sign-in).
+func refresh() -> void:
+	if not is_node_ready():
+		return
+	for key in _source_buttons:
+		_source_buttons[key].set_pressed_no_signal(key == prefs.source)
+	for key in _mode_buttons:
+		_mode_buttons[key].set_pressed_no_signal(key == prefs.mode)
+	for key in _class_buttons:
+		_class_buttons[key].set_pressed_no_signal(key == prefs.speed_class)
+	_minutes.text = "%d min" % int(prefs.minutes)
+	_minutes_row.modulate.a = 1.0 if prefs.mode == "timed" else 0.35
+	var online: bool = prefs.source != "local"
+	var signed_in: bool = client != null and client.is_signed_in()
+	_search.visible = online
+	_open_file.visible = not online
+	_refresh.visible = online and signed_in
+	_sign_in.visible = online and not signed_in
+	if online and signed_in and _online[prefs.source] == null and _loading != prefs.source:
+		_fetch(prefs.source)
+	_fill_list()
+
+
+## Forget fetched lists (after signing in or out).
+func clear_online() -> void:
+	_online = {"mine": null, "public": null}
+	_status_text = ""
+
+
+func _set_source(key: String) -> void:
+	_set_pref("source", key)
+
+
+func _set_pref(key: String, value) -> void:
+	prefs[key] = value
+	request.emit("prefs", prefs)
+	refresh()
+
+
+func _step_minutes(dir: int) -> void:
+	var i := MINUTES.find(int(prefs.minutes))
+	if i < 0:
+		i = MINUTES.find(5)
+	_set_pref("minutes", MINUTES[clampi(i + dir, 0, MINUTES.size() - 1)])
+
+
+func _fetch(which: String) -> void:
+	if client == null or not client.is_signed_in():
+		return
+	_loading = which
+	_status_text = "Loading…"
+	_fill_list()
+	var result: Dictionary = await client.fetch_tracks(which)
+	_loading = ""
+	_online[which] = result.tracks
+	_status_text = result.error
+	if prefs.source == which:
+		_fill_list()
+
+
+func _fill_list() -> void:
+	var previous = _selected_track()
+	_list.clear()
+	_shown = []
+	var signed_in: bool = client != null and client.is_signed_in()
+	var text := ""
+	if prefs.source == "local":
+		_shown = local_tracks
+		text = "Tracks from the open file. Open a JSON exported from the website, or sign in to use your website tracks."
+	elif not signed_in:
+		text = "Sign in with your rc-track-sim account (the website's) to drive your own tracks and everyone's public ones."
+	elif _loading == prefs.source:
+		text = "Loading…"
+	else:
+		var all = _online[prefs.source]
+		var q := _search.text.strip_edges().to_lower()
+		for t in (all if all != null else []):
+			if q == "" or str(t.name).to_lower().contains(q) or str(t.owner).to_lower().contains(q):
+				_shown.append(t)
+		if all != null:
+			text = "%d track%s" % [_shown.size(), "" if _shown.size() == 1 else "s"]
+			if all.is_empty():
+				text = "No tracks yet: design one on the website." if prefs.source == "mine" else "No public tracks yet."
+		if _status_text != "":
+			text += "   " + _status_text
+	for t in _shown:
+		var track_name: String = t.name if str(t.name).strip_edges() != "" else "(unnamed track)"
+		var line := "%s   %s × %s m" % [track_name, str(snappedf(t.trackLength, 0.01)), str(snappedf(t.trackWidth, 0.01))]
+		if prefs.source == "public" and str(t.get("owner", "")) != "":
+			line += "   by " + str(t.owner)
+		if t.get("official", false):
+			line += "   ★ official" + (" (%s)" % t.club if str(t.get("club", "")) != "" else "")
+		_list.add_item(line)
+	_status.text = text
+	# Keep the selection (same track) or pick the first.
+	var pick := 0
+	for i in _shown.size():
+		if previous != null and _shown[i] == previous:
+			pick = i
+	if not _shown.is_empty():
+		_list.select(pick)
+		_list.ensure_current_is_visible()
+	_update_start()
+
+
+func _selected_track():
+	var sel := _list.get_selected_items() if _list != null else PackedInt32Array()
+	if sel.is_empty() or sel[0] >= _shown.size():
+		return null
+	return _shown[sel[0]]
+
+
+func _update_start() -> void:
+	_start.disabled = _selected_track() == null
+
+
+func _start_pressed() -> void:
+	var t = _selected_track()
+	if t == null:
+		return
+	request.emit("start", {"track": t, "mode": prefs.mode, "minutes": int(prefs.minutes), "speed_class": prefs.speed_class})

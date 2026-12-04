@@ -409,6 +409,51 @@ func fetch_events() -> Dictionary:
 	return {"events": out, "error": ""}
 
 
+## Everyone's lap records on a website track (every speed class), fastest
+## first: {records: [{trackId, speedClass, uid, name, time, setupName, from}], error}.
+## Filtered on trackId only (no composite index needed), sorted here.
+func fetch_lap_records(track_id: String) -> Dictionary:
+	var token := await _token()
+	if token == "":
+		return {"records": [], "error": "Sign in to see the leaderboard."}
+	var body := {"structuredQuery": {
+		"from": [{"collectionId": "lapRecords"}],
+		"where": {"fieldFilter": {"field": {"fieldPath": "trackId"}, "op": "EQUAL", "value": {"stringValue": track_id}}},
+		"limit": 500,
+	}}
+	var r := await _request("https://firestore.googleapis.com/v1/projects/%s/databases/(default)/documents:runQuery" % project_id,
+		HTTPClient.METHOD_POST, body, "application/json", token)
+	if r.code != 200 or not (r.data is Array):
+		return {"records": [], "error": "Couldn't load the leaderboard (%s)." % ("no connection" if r.code == 0 else str(r.code))}
+	var out: Array = []
+	for item in r.data:
+		if item is Dictionary and item.get("document") is Dictionary:
+			var rec = TrackLoader._from_firestore({"mapValue": {"fields": item.document.get("fields", {})}})
+			if rec is Dictionary and (rec.get("time") is float or rec.get("time") is int):
+				rec.time = float(rec.time)
+				out.append(rec)
+	out.sort_custom(func(a, b) -> bool: return a.time < b.time)
+	return {"records": out, "error": ""}
+
+
+## Your record on a track in a speed class (seconds), or INF.
+func my_lap_record(track_id: String, speed_class: String) -> float:
+	if not is_signed_in():
+		return INF
+	var r: Dictionary = await firestore_get("lapRecords/%s_%s_%s" % [track_id, speed_class, uid])
+	if r.code == 200 and r.data is Dictionary and (r.data.get("time") is float or r.data.get("time") is int):
+		return float(r.data.time)
+	return INF
+
+
+## Saves a new personal best (the rules only accept a faster time).
+func save_lap_record(track_id: String, track_name: String, speed_class: String, time: float, driver: String, setup_name: String) -> int:
+	return await firestore_commit("lapRecords/%s_%s_%s" % [track_id, speed_class, uid], {
+		"trackId": track_id, "trackName": track_name.left(80), "speedClass": speed_class, "uid": uid,
+		"name": driver.left(40), "time": time, "setupName": setup_name.left(60), "from": "game",
+	}, null, ["updatedAt"])
+
+
 ## A stored event back in race_event.gd's shape.
 static func event_from_doc(ev: Dictionary) -> Dictionary:
 	ev["heats"] = (ev.get("heats", []) as Array).map(func(h) -> Array: return h.get("drivers", []) if h is Dictionary else [])

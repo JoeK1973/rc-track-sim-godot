@@ -11,6 +11,7 @@ const SinglePlayerPage = preload("res://scripts/single_player_page.gd")
 const MultiplayerPage = preload("res://scripts/multiplayer_page.gd")
 const EventPage = preload("res://scripts/event_page.gd")
 const ResultsPage = preload("res://scripts/results_page.gd")
+const LeaderboardPage = preload("res://scripts/leaderboard_page.gd")
 const Assets = preload("res://scripts/assets.gd")
 const UiStyle = preload("res://scripts/ui_style.gd")
 
@@ -54,6 +55,7 @@ var _single: SinglePlayerPage
 var _multi: MultiplayerPage
 var _event: EventPage
 var _results: ResultsPage
+var _leaderboard: LeaderboardPage
 var _pause_restart: Button
 var _pause_main: Button
 var _pause_room: Button
@@ -132,7 +134,7 @@ func _ready() -> void:
 	var stack := Control.new()
 	stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(stack)
-	for page_name in ["home", "signin", "options", "pause", "results", "devices", "wizard", "test"]:
+	for page_name in ["home", "signin", "options", "pause", "session_results", "devices", "wizard", "test"]:
 		var page := VBoxContainer.new()
 		page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		page.add_theme_constant_override("separation", 12)
@@ -143,7 +145,7 @@ func _ready() -> void:
 	_build_signin(_pages.signin)
 	_build_options(_pages.options)
 	_build_pause(_pages.pause)
-	_build_results(_pages.results)
+	_build_results(_pages.session_results)
 	_build_devices(_pages.devices)
 	_build_wizard(_pages.wizard)
 	_build_test(_pages.test)
@@ -163,6 +165,11 @@ func _ready() -> void:
 	_results = ResultsPage.new()
 	_results.request.connect(_on_results_request)
 	_add_page(stack, "results", _results)
+	_leaderboard = LeaderboardPage.new()
+	_leaderboard.request.connect(func(what: String, _arg) -> void:
+		if what == "back":
+			back())
+	_add_page(stack, "leaderboard", _leaderboard)
 	_show_page("home")
 
 
@@ -402,6 +409,12 @@ func refresh_account() -> void:
 	_single.refresh()
 	_multi.client = client
 	_multi.refresh()
+	var sheet: SetupSheet = _pages.setup
+	sheet.client = client
+	if signed_in:
+		sheet.sync_cloud()
+	else:
+		sheet.signed_out()
 
 
 # --- Sign in -------------------------------------------------------------------------
@@ -492,6 +505,10 @@ func _on_single_request(what: String, arg) -> void:
 			go("signin")
 		"setup":
 			go("setup")
+		"leaderboard":
+			_leaderboard.client = client
+			go("leaderboard")
+			_leaderboard.open_for(arg, str(_single.prefs.speed_class))
 		"host":
 			action.emit("online_host", arg)
 		_:
@@ -660,7 +677,37 @@ func show_results(r: Dictionary) -> void:
 			mark = "  [color=#a0a4aa](cut, not counted)[/color]"
 		t += "Lap %d   %.3f%s\n" % [i + 1, lap_time, mark]
 	_results_detail.text = t
-	open("results")
+	open("session_results")
+
+
+## r: {track, laps, skill, rows: [{name, you, finished, time, laps, best}],
+## lap_times, lap_valid, best}: a race against the computer.
+func show_race_results(r: Dictionary) -> void:
+	var pos := 1
+	for i in r.rows.size():
+		if r.rows[i].you:
+			pos = i + 1
+	_results_title.text = "Race vs AI · %d laps · %s · %s" % [r.laps, str(r.skill).capitalize(), r.track]
+	_results_main.text = ("You won!" if pos == 1 else "You finished P%d of %d" % [pos, r.rows.size()])
+	var t := "[table=4][cell][b]Pos   [/b][/cell][cell][b]Driver   [/b][/cell][cell][b]Result   [/b][/cell][cell][b]Best lap[/b][/cell]"
+	for i in r.rows.size():
+		var row: Dictionary = r.rows[i]
+		var result: String = ("%d laps  %.2f" % [row.laps, row.time]) if row.finished else ("%d lap%s (racing)" % [row.laps, "" if row.laps == 1 else "s"])
+		var best: String = "--" if row.best == null else "%.3f" % row.best
+		var c := "[color=#ffb066]" if row.you else "[color=#e8e8ea]"
+		t += "[cell]%s%d[/color][/cell][cell]%s%s   [/color][/cell][cell]%s%s   [/color][/cell][cell]%s%s[/color][/cell]" % [c, i + 1, c, row.name, c, result, c, best]
+	t += "[/table]
+
+"
+	for i in r.lap_times.size():
+		var lap_time: float = r.lap_times[i]
+		var mark := "  [color=#ffb066]best[/color]" if r.best != null and is_equal_approx(lap_time, r.best) else ""
+		if not r.lap_valid[i]:
+			mark = "  [color=#a0a4aa](cut, not counted)[/color]"
+		t += "Lap %d   %.3f%s
+" % [i + 1, lap_time, mark]
+	_results_detail.text = t
+	open("session_results")
 
 
 ## Called whenever the menu opens or the main scene's state changes.

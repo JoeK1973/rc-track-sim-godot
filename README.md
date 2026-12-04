@@ -45,9 +45,25 @@ saves a frame and quits (also starts practice);
   the track designer and the open track file; *Open track file…* loads another), **My tracks** or **Public tracks**
   (your website account's tracks and everyone's public ones, searchable by
   track or creator name; official club tracks are marked ★). Choose
-  **Open practice** (no limit) or **Timed practice** (1–30 min), the speed
-  class, and the **Setup sheet…**, then **Start**. The car waits on the line
-  for a 3-2-1-GO with beeps.
+  **Open practice** (no limit), **Timed practice** (1–30 min) or **Race vs AI**,
+  the speed class, and the **Setup sheet…**, then **Start**. The car waits on
+  the line for a 3-2-1-GO with beeps. On a website track, **Leaderboard…**
+  shows everyone's best laps on it.
+- **Ghost car** (practice, on by default): a see-through replay of your best
+  lap on this track and speed class runs from the moment you cross the line.
+  A faster valid lap replaces it; ghosts are kept in `user://ghosts`.
+- **Race vs AI**: 3–20 laps against 1–5 computer cars (Easy, Medium, Hard),
+  from a grid behind the start line with you at the back. The cars drive the
+  same physics as yours along a racing line found once per track
+  (`scripts/ai_driver.gd`: a route search over the marshal's distance field
+  from just past the start line back to it, pulled tight within the lane,
+  with corner and braking speeds), and collide with you and each other. The
+  HUD shows your position; R marshals you. Results list the finishing order
+  and best laps. A track needs a start line (direction arrow) for this.
+- **Lap records**: on a website track (My tracks / Public tracks) while signed
+  in, a valid lap that beats your own record in that speed class is saved to
+  the website (`lapRecords/{trackId}_{class}_{uid}`; one write per new
+  personal best, practice or race vs AI) and shows on the leaderboard.
 - **Timed practice**: the clock starts at GO; when it runs out you finish the
   lap you're on, and the results show e.g. **"18 laps in 303.45"** (laps
   completed, total time from GO to your last crossing), best and average lap
@@ -59,7 +75,8 @@ saves a frame and quits (also starts practice);
 - **Options**: graphics (colours, VR resolution, Enter/Exit VR), sound
   volume, controls (controller setup).
 
-Your choices (track source, session type, minutes, class) are remembered.
+Your choices (track source, session type, minutes, laps, cars, skill, class,
+ghost) are remembered.
 
 ## Multiplayer (online rooms, shared with the website)
 
@@ -330,8 +347,11 @@ it does; after a change, "Effect of your last change" says what to expect.
 **Handling help** lists fixes for common handling problems. Name a setup and
 **Save** it, **Load…** a saved one, **Delete** it, or go back to **Baseline**.
 The setup in use is kept in `current_setup.json` and named setups in
-`saved_setups.json` (same folder as the controller setups); they are separate
-from the web sim's saved setups.
+`saved_setups.json` (same folder as the controller setups). Signed in, the
+named setups are also kept in your account (`setups/{uid}`, one document with
+the whole list, written only when you save or delete one) so they follow you
+to another computer; on signing in, setups only on this computer are added to
+the account's list. They are still separate from the web sim's saved setups.
 
 The fields and help text come from the web repo's `components/drive/carSetup.ts`:
 after changing it there, run `node tools/export_setup_fields.mjs [path to rc-track-sim]`

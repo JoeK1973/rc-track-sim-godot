@@ -4,10 +4,13 @@
 ## sim's carSetup.ts by tools/export_setup_fields.mjs.
 ##
 ## Every value has − / + (or ◀ / ▶ for choices) buttons (no typing needed in VR); changes apply to the
-## car straight away. Named setups are kept in user://saved_setups.json.
+## car straight away. Named setups are kept in user://saved_setups.json and,
+## when signed in, in your account (Firestore setups/{uid}: one document with
+## the whole list, written only when you save or delete one).
 extends VBoxContainer
 
 const CarSetup = preload("res://scripts/car_setup.gd")
+const UiStyle = preload("res://scripts/ui_style.gd")
 
 signal changed(setup: Dictionary)
 signal done
@@ -21,6 +24,8 @@ const DIM := Color(0.62, 0.64, 0.68)
 var data: Dictionary
 var setup: Dictionary = CarSetup.default_setup()
 var saved: Array = []
+var client # FirebaseClient, set by the menu
+var _synced_uid := ""
 
 var _values := {} # "key|axle" -> Label
 var _rows := {} # key -> row Control
@@ -42,12 +47,8 @@ func _ready() -> void:
 	saved = _load_saved()
 	add_theme_constant_override("separation", 8)
 
-	var top := _row(self)
-	top.add_child(_label("Setup sheet", 32, Color.WHITE))
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(spacer)
-	_button("Done", func() -> void: done.emit(), top)
+	var top := UiStyle.header(self, "Setup sheet", "tool")
+	UiStyle.primary(_button("Done", func() -> void: done.emit(), top)).size_flags_vertical = Control.SIZE_SHRINK_CENTER
 
 	var tools := _row(self)
 	_name = LineEdit.new()
@@ -59,7 +60,7 @@ func _ready() -> void:
 		changed.emit(setup)
 		_refresh_tools())
 	tools.add_child(_name)
-	_button("Save", _save_current, tools)
+	_button("Save", _save_current, tools).icon = UiStyle.icon("device-floppy")
 	_load = MenuButton.new()
 	_load.text = "Load…"
 	_load.flat = false
@@ -139,7 +140,8 @@ func _row(parent: Control) -> HBoxContainer:
 
 
 func _build_section(table: VBoxContainer, section: Dictionary) -> void:
-	var title := _label(section.title, 21, Color(1.0, 0.72, 0.4))
+	var title := UiStyle.section(section.title, 20)
+	title.add_theme_color_override("font_color", UiStyle.ACCENT_TEXT)
 	table.add_child(title)
 	var has_axle := false
 	for f in section.fields:
@@ -305,6 +307,8 @@ func _refresh_hint() -> void:
 	var n := _changed_count()
 	var text := "Changes apply to the car straight away. "
 	text += "This is the baseline setup." if n == 0 else "%d setting%s changed from baseline (orange)." % [n, "" if n == 1 else "s"]
+	if _signed_in():
+		text += "  Saved setups are kept in your account."
 	if _message != "":
 		text += "   " + _message
 	_hint.text = text
@@ -402,6 +406,7 @@ func _save_current() -> void:
 	_store_saved()
 	_apply(entry)
 	_flash('Saved "%s"' % setup_name)
+	_push_cloud()
 
 
 func _load_index(i: int) -> void:
@@ -424,6 +429,54 @@ func _delete_current() -> void:
 	_store_saved()
 	_refresh_tools()
 	_flash('Deleted "%s" from saved setups' % setup_name)
+	_push_cloud()
+
+
+func _signed_in() -> bool:
+	return client != null and client.is_signed_in()
+
+
+## After signing in: your account's setups, plus any only on this computer
+## (which are then uploaded). From then on every save and delete goes to both.
+func sync_cloud() -> void:
+	if not _signed_in() or _synced_uid == client.uid:
+		return
+	_synced_uid = client.uid
+	var r: Dictionary = await client.firestore_get("setups/" + client.uid)
+	if r.code != 200 and r.code != 404:
+		_synced_uid = "" # try again next time
+		return
+	var cloud: Array = []
+	if r.data is Dictionary and r.data.get("setups") is Array:
+		for item in r.data.setups:
+			if item is Dictionary:
+				cloud.append(CarSetup.normalise(item))
+	var names := cloud.map(func(item) -> String: return str(item.name))
+	var merged := cloud.duplicate()
+	for item in saved:
+		if not names.has(str(item.name)):
+			merged.append(item)
+	merged.sort_custom(func(a, b) -> bool: return str(a.name).naturalnocasecmp_to(str(b.name)) < 0)
+	saved = merged
+	_store_saved()
+	if is_node_ready():
+		_refresh_tools()
+	if merged.size() != cloud.size():
+		_push_cloud()
+
+
+## Forget which account was synced (signed out).
+func signed_out() -> void:
+	_synced_uid = ""
+
+
+func _push_cloud() -> void:
+	if not _signed_in() or _synced_uid != client.uid:
+		return
+	var code: int = await client.firestore_write("setups/" + client.uid,
+		{"setups": saved, "updatedAt": {"__timestamp": int(Time.get_unix_time_from_system() * 1000.0)}})
+	if code != 200:
+		_flash("Saved on this computer only (account: error %d)" % code)
 
 
 func _flash(text: String) -> void:

@@ -5,8 +5,10 @@ extends VBoxContainer
 
 const CarPhysics = preload("res://scripts/car_physics.gd")
 const UiStyle = preload("res://scripts/ui_style.gd")
+const AiDriver = preload("res://scripts/ai_driver.gd")
 
-## "start" ({track, mode, minutes, speed_class}), "host" (the same, to host an
+## "start" ({track, mode, minutes, speed_class, ghost, ai, skill, race_laps,
+## leaderboard (a website track: laps count for its lap records)}), "leaderboard" (track), "host" (the same, to host an
 ## online room), "prefs" (the choices, to remember), "open_file", "sign_in",
 ## "setup", "back".
 signal request(what: String, arg)
@@ -17,7 +19,8 @@ const MINUTES := [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20, 30]
 
 var client # FirebaseClient
 var local_tracks: Array = []
-var prefs := {"source": "local", "mode": "open", "minutes": 5, "speed_class": "club"}
+var prefs := {"source": "local", "mode": "open", "minutes": 5, "speed_class": "club", "ghost": true, "ai": 3, "skill": "medium", "race_laps": 5}
+const RACE_LAPS := [3, 5, 8, 10, 15, 20]
 ## Picking the track for an online room: Start becomes "Host room".
 var host_mode := false
 ## ... for a race meeting: hosting opens straight into the meeting setup.
@@ -39,8 +42,15 @@ var _refresh: Button
 var _minutes: Label
 var _minutes_row: HBoxContainer
 var _start: Button
+var _board: Button
 var _top: HBoxContainer # the header
 var _mode_row: HBoxContainer
+var _detail_caption: Label
+var _ghost: Button
+var _race_row: HBoxContainer
+var _race_laps: Label
+var _ai_count: Label
+var _skill_buttons := {}
 
 
 func _ready() -> void:
@@ -91,21 +101,44 @@ func _ready() -> void:
 	var mode := _row(sc)
 	_mode_row = mode
 	mode.add_child(_caption("Session"))
-	for m in [["open", "Open practice"], ["timed", "Timed practice"]]:
+	for m in [["open", "Open practice"], ["timed", "Timed practice"], ["race", "Race vs AI"]]:
 		var b := _button(m[1], func() -> void: _set_pref("mode", m[0]), mode)
 		b.toggle_mode = true
 		_mode_buttons[m[0]] = b
+	# What the chosen session needs: the time, or the race; the ghost in practice.
+	var detail := _row(sc)
+	_detail_caption = _caption("Length")
+	detail.add_child(_detail_caption)
 	_minutes_row = HBoxContainer.new()
 	_minutes_row.add_theme_constant_override("separation", 4)
-	mode.add_child(_minutes_row)
+	detail.add_child(_minutes_row)
 	_button("−", func() -> void: _step_minutes(-1), _minutes_row)
-	_minutes = _label("", 22, Color.WHITE)
-	_minutes.add_theme_font_override("font", UiStyle.FONT_BOLD)
-	_minutes.custom_minimum_size = Vector2(80, 0)
-	_minutes.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_minutes.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_minutes = _value_label()
 	_minutes_row.add_child(_minutes)
 	_button("+", func() -> void: _step_minutes(1), _minutes_row)
+	_race_row = HBoxContainer.new()
+	_race_row.add_theme_constant_override("separation", 4)
+	detail.add_child(_race_row)
+	_button("−", func() -> void: _step_list("race_laps", RACE_LAPS, -1), _race_row)
+	_race_laps = _value_label()
+	_race_row.add_child(_race_laps)
+	_button("+", func() -> void: _step_list("race_laps", RACE_LAPS, 1), _race_row)
+	var g := Control.new()
+	g.custom_minimum_size = Vector2(14, 0)
+	_race_row.add_child(g)
+	_button("−", func() -> void: _step_list("ai", [1, 2, 3, 4, 5], -1), _race_row)
+	_ai_count = _value_label()
+	_race_row.add_child(_ai_count)
+	_button("+", func() -> void: _step_list("ai", [1, 2, 3, 4, 5], 1), _race_row)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	detail.add_child(spacer)
+	_ghost = _button("", func() -> void: _set_pref("ghost", not prefs.ghost), detail)
+	_ghost.tooltip_text = "Race a see-through replay of your best lap on this track"
+	for k in AiDriver.SKILLS:
+		var b := _button(AiDriver.SKILLS[k].label, func() -> void: _set_pref("skill", k), detail)
+		b.toggle_mode = true
+		_skill_buttons[k] = b
 
 	var cls := _row(sc)
 	cls.add_child(_caption("Speed class"))
@@ -118,6 +151,11 @@ func _ready() -> void:
 	var setup := _button("Setup sheet…", func() -> void: request.emit("setup", null), bottom)
 	setup.icon = UiStyle.icon("tool")
 	setup.custom_minimum_size = Vector2(0, 56)
+	_board = _button("Leaderboard…", func() -> void:
+		if _selected_track() != null:
+			request.emit("leaderboard", _selected_track()), bottom)
+	_board.icon = UiStyle.icon("trophy")
+	_board.custom_minimum_size = Vector2(0, 56)
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bottom.add_child(gap)
@@ -133,6 +171,23 @@ func _label(text: String, size := 20, color := Color(0.92, 0.92, 0.92)) -> Label
 	l.add_theme_color_override("font_color", color)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	return l
+
+
+func _value_label() -> Label:
+	var l := _label("", 22, Color.WHITE)
+	l.add_theme_font_override("font", UiStyle.FONT_BOLD)
+	l.custom_minimum_size = Vector2(80, 0)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_OFF
+	return l
+
+
+func _step_list(key: String, values: Array, dir: int) -> void:
+	var i := values.find(int(prefs[key]))
+	if i < 0:
+		i = 0
+	_set_pref(key, values[clampi(i + dir, 0, values.size() - 1)])
 
 
 func _caption(text: String) -> Label:
@@ -167,11 +222,23 @@ func refresh() -> void:
 	for key in _class_buttons:
 		_class_buttons[key].set_pressed_no_signal(key == prefs.speed_class)
 	UiStyle.set_title(_top, ("Race meeting: pick the track" if meeting else "Host a room: pick the track") if host_mode else "Single player")
-	_start.text = ("Open the meeting" if meeting else "Host room") if host_mode else "Start"
+	_start.text = ("Open the meeting" if meeting else "Host room") if host_mode else ("Race" if prefs.mode == "race" else "Start")
 	_start.icon = UiStyle.icon("flag" if host_mode and meeting else ("users" if host_mode else "player-play"))
 	_mode_row.visible = not host_mode
+	_detail_caption.get_parent().visible = not host_mode
 	_minutes.text = "%d min" % int(prefs.minutes)
-	_minutes_row.modulate.a = 1.0 if prefs.mode == "timed" else 0.35
+	var racing: bool = prefs.mode == "race"
+	_minutes_row.visible = prefs.mode == "timed"
+	_race_row.visible = racing
+	_detail_caption.text = "RACE" if racing else ("LENGTH" if prefs.mode == "timed" else "GHOST CAR")
+	_race_laps.text = "%d laps" % int(prefs.race_laps)
+	_ai_count.text = "%d car%s" % [int(prefs.ai), "" if int(prefs.ai) == 1 else "s"]
+	_ghost.visible = not racing
+	_ghost.text = "Ghost: " + ("On" if prefs.ghost else "Off")
+	_ghost.icon = UiStyle.icon("user")
+	for key in _skill_buttons:
+		_skill_buttons[key].visible = racing
+		_skill_buttons[key].set_pressed_no_signal(key == prefs.skill)
 	var online: bool = prefs.source != "local"
 	var signed_in: bool = client != null and client.is_signed_in()
 	_search.visible = online
@@ -274,10 +341,14 @@ func _selected_track():
 
 func _update_start() -> void:
 	_start.disabled = _selected_track() == null
+	_board.visible = prefs.source != "local" and not host_mode
+	_board.disabled = _selected_track() == null or str(_selected_track().get("id", "")) == ""
 
 
 func _start_pressed() -> void:
 	var t = _selected_track()
 	if t == null:
 		return
-	request.emit("host" if host_mode else "start", {"track": t, "mode": prefs.mode, "minutes": int(prefs.minutes), "speed_class": prefs.speed_class, "meeting": host_mode and meeting})
+	request.emit("host" if host_mode else "start", {"track": t, "mode": prefs.mode, "minutes": int(prefs.minutes), "speed_class": prefs.speed_class, "meeting": host_mode and meeting,
+		"leaderboard": prefs.source != "local" and str(t.get("id", "")) != "",
+		"ghost": bool(prefs.ghost), "ai": int(prefs.ai), "skill": str(prefs.skill), "race_laps": int(prefs.race_laps)})

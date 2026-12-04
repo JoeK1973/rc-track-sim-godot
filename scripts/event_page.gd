@@ -9,6 +9,7 @@ signal request(what: String, arg)
 
 const RaceEvent = preload("res://scripts/online/race_event.gd")
 const RoomConnection = preload("res://scripts/online/room_connection.gd")
+const UiStyle = preload("res://scripts/ui_style.gd")
 const DIM := Color(0.62, 0.64, 0.68)
 const ACCENT := Color(1.0, 0.69, 0.4)
 const STAGES := {"setup": "Setting up", "seeding": "Seeding run", "qualifying": "Qualifying",
@@ -17,7 +18,7 @@ const STAGES := {"setup": "Setting up", "seeding": "Seeding run", "qualifying": 
 var race # OnlineRace while in a room
 var saved = null # a stored event to show (results view), when not in a room
 
-var _title: Label
+var _top: HBoxContainer # the header
 var _sub: Label
 var _room: Label # the room code, while in a live room
 var _content: VBoxContainer
@@ -27,15 +28,9 @@ var _key := ""
 
 func _ready() -> void:
 	add_theme_constant_override("separation", 10)
-	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 8)
-	add_child(top)
-	_title = _label("Race event", 32, Color.WHITE)
-	_title.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(_title)
-	_button("Back", func() -> void: request.emit("back", null), top)
+	_top = UiStyle.header(self, "Race event", "flag", func() -> void: request.emit("back", null))
 	_room = _label("", 30, ACCENT)
+	_room.add_theme_font_override("font", UiStyle.FONT_BOLD)
 	add_child(_room)
 	_sub = _label("", 19, DIM)
 	add_child(_sub)
@@ -186,14 +181,14 @@ func refresh() -> void:
 		c.queue_free()
 	_break_label = null
 	if ev == null:
-		_title.text = "Race event"
+		UiStyle.set_title(_top, "Race event")
 		if _host():
 			_sub.text = "Run a race meeting in this room: heats, qualifying rounds and A to Z finals. Everyone in the room is entered; anyone who joins during setup is added."
 			_button("Set up a race event", func() -> void: race.create_event(), _row(_content)).custom_minimum_size = Vector2(300, 56)
 		else:
 			_sub.text = "No race event in this room. The host can set one up."
 		return
-	_title.text = "Race event" + (" · " + str(ev.trackName) if str(ev.get("trackName", "")) != "" else "")
+	UiStyle.set_title(_top, "Race event" + (" · " + str(ev.trackName) if str(ev.get("trackName", "")) != "" else ""))
 	_sub.text = STAGES.get(ev.stage, ev.stage) + "   ·   %d driver%s" % [ev.entries.size(), "" if ev.entries.size() == 1 else "s"]
 	if ev.stage == "setup":
 		_setup(ev)
@@ -289,7 +284,7 @@ func _running(ev: Dictionary) -> void:
 			_content.add_child(_label("Next: " + RaceEvent.race_title(next) + ("  (you're in it)" if mine else ""), 22, ACCENT if mine else Color.WHITE))
 			_content.add_child(_label(_names(next.drivers) + "   ·   %d min" % next.minutes, 18, DIM))
 			if _host():
-				_button("Start " + RaceEvent.race_title(next), func() -> void: race.start_event_race(), _row(_content)).custom_minimum_size = Vector2(300, 56)
+				UiStyle.primary(_button("Start " + RaceEvent.race_title(next), func() -> void: race.start_event_race(), _row(_content)), "flag").custom_minimum_size = Vector2(300, 56)
 			else:
 				_content.add_child(_label("Waiting for the host to start it.", 18, DIM))
 		if ev.stage == "qualifying" and RaceEvent.can_edit_heats(ev):

@@ -6,6 +6,7 @@ extends VBoxContainer
 signal request(what: String, arg)
 
 const RaceEvent = preload("res://scripts/online/race_event.gd")
+const UiStyle = preload("res://scripts/ui_style.gd")
 const DIM := Color(0.62, 0.64, 0.68)
 
 var client # FirebaseClient
@@ -16,22 +17,14 @@ var _loading := false
 
 func _ready() -> void:
 	add_theme_constant_override("separation", 10)
-	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 8)
-	add_child(top)
-	var title := Label.new()
-	title.text = "Results"
-	title.add_theme_font_size_override("font_size", 32)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(title)
+	var top := UiStyle.header(self, "Results", "trophy", func() -> void: request.emit("back", null))
 	var reload := Button.new()
 	reload.text = "Refresh"
+	reload.icon = UiStyle.icon("refresh")
+	reload.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	reload.pressed.connect(load_events)
 	top.add_child(reload)
-	var back := Button.new()
-	back.text = "Back"
-	back.pressed.connect(func() -> void: request.emit("back", null))
-	top.add_child(back)
+	top.move_child(reload, top.get_child_count() - 2)
 	_status = Label.new()
 	_status.add_theme_font_size_override("font_size", 18)
 	_status.add_theme_color_override("font_color", DIM)
@@ -80,6 +73,8 @@ func load_events() -> void:
 		var track_name: String = str(ev.get("trackName", "")) if str(ev.get("trackName", "")) != "" else "Unnamed track"
 		b.text = "%s   ·   %s   ·   hosted by %s   ·   %d drivers   ·   %s%s" % [_date(ev.get("updatedAt")), track_name,
 			str(ev.get("hostName", "?")), ev.entries.size(), "Finished" if ev.stage == "done" else "Qualifying done", winner]
-		b.add_theme_font_size_override("font_size", 18)
+		b.add_theme_font_size_override("font_size", 19)
+		b.icon = UiStyle.icon("trophy" if ev.stage == "done" else "flag")
+		b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		b.pressed.connect(func() -> void: request.emit("open", ev))
 		_list.add_child(b)

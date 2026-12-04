@@ -21,6 +21,8 @@ const RoomConnection = preload("res://scripts/online/room_connection.gd")
 const OnlineRace = preload("res://scripts/online/online_race.gd")
 const Designer = preload("res://scripts/designer/designer.gd")
 const DesignStore = preload("res://scripts/designer/design_store.gd")
+const Ghost = preload("res://scripts/ghost.gd")
+const Ai = preload("res://scripts/ai_driver.gd")
 
 const PHYSICS_DT := 1.0 / 500.0
 const ROSTRUM_HEIGHT := HallBuilder.ROSTRUM_HEIGHT
@@ -109,6 +111,7 @@ var hud_timer := 0.0
 var toast_timer := 0.0
 var file_dialog: FileDialog
 var autopilot := false
+var autopilot_driver = null # development aid (tests): an Ai.AiDriver driving our car
 var help_shown := true
 
 # Menu: an overlay on the desktop, a panel in front of the player in VR.
@@ -133,7 +136,7 @@ const COLOUR_MODES := ["linear", "aces", "filmic", "agx"]
 const COLOUR_LABELS := {"linear": "Vivid (like web)", "aces": "ACES", "filmic": "Filmic", "agx": "AgX (soft)"}
 const VR_SCALES := [1.0, 1.25, 1.5, 1.75]
 var settings := {"colour": "linear", "vr_scale": 1.0, "vr_drive": false, "volume": 1.0, "fullscreen": false, "show_fps": false,
-	"single": {"source": "local", "mode": "open", "minutes": 5, "speed_class": "club"}}
+	"single": {"source": "local", "mode": "open", "minutes": 5, "speed_class": "club", "ghost": true, "ai": 3, "skill": "medium", "race_laps": 5}}
 
 # Session -----------------------------------------------------------------------
 ## "none" (main menu, the car parked behind it), "open" or "timed" practice.
@@ -161,6 +164,19 @@ var from_designer := false # driving a layout straight from the designer
 var race := {"active": false, "start_at": 0.0, "laps": 0, "minutes": 0, "last_cross": -1.0, "finished": false, "go": false,
 	"count": 0, "watching": false, "time_up": false}
 var remotes := {} # id -> {visual, tag, seen}
+
+# Ghost car and computer drivers (single player) ------------------------------------
+var ghost := Ghost.new()
+var ghost_on := false
+var ai_cars: Array = [] # Ai.AiDriver, in a race against the computer
+var ai_line = null # Ai.RacingLine for the current track
+var ai_line_built = null # the built track it was traced on
+var ai_tick := 0
+var race_laps := 0 # laps in a race against the computer
+var record_track := "" # a website track's id while its lap records count
+var record_best := INF # our record there (this speed class)
+const AI_NAMES := ["Max", "Lena", "Ravi", "Sofia", "Tom"]
+const AI_LIVERIES := ["venom", "scarlet", "sunburst", "silver", "venom"]
 var _last_phase := ""
 
 
@@ -291,9 +307,10 @@ func _load_settings() -> void:
 			settings.volume = clampf(data.volume, 0.0, 1.0)
 		if data.get("single") is Dictionary:
 			for k in settings.single:
-				if data.single.has(k) and typeof(data.single[k]) == typeof(settings.single[k]) or (k == "minutes" and data.single.get(k) is float):
+				if data.single.has(k) and typeof(data.single[k]) == typeof(settings.single[k]) or (settings.single[k] is int and data.single.get(k) is float):
 					settings.single[k] = data.single[k]
-			settings.single.minutes = int(settings.single.minutes)
+			for k in ["minutes", "ai", "race_laps"]:
+				settings.single[k] = int(settings.single[k])
 		if data.get("vr_drive") is bool:
 			settings.vr_drive = data.vr_drive
 		if data.get("fullscreen") is bool:
@@ -758,6 +775,9 @@ func _on_menu_action(what: String, arg) -> void:
 				await _leave_room()
 				return
 			session_mode = "none"
+			record_track = ""
+			_clear_ai()
+			ghost_on = false
 			from_designer = false
 			_reset_car()
 			_set_menu(true, "home")
@@ -1094,6 +1114,10 @@ func _reset_pressed() -> void:
 		if RoomConnection.now_ms() >= race.start_at:
 			_marshal()
 		return
+	if session_mode == "race":
+		if session_state == "running":
+			_marshal()
+		return
 	_reset_car()
 	_toast("Reset")
 
@@ -1158,6 +1182,10 @@ func _process(delta: float) -> void:
 		CarPhysics.step_car(car, input[0], input[1], input[2], speed_class, PHYSICS_DT, colliders, derived)
 		sim_time += PHYSICS_DT
 		_update_laps()
+		if ghost_on and lap_start != null:
+			ghost.record(sim_time - lap_start, car.x, car.y, car.heading, car.steer)
+		if not ai_cars.is_empty():
+			_step_ai(PHYSICS_DT)
 		accumulator -= PHYSICS_DT
 	if trail.is_empty() or sim_time - trail[trail.size() - 1][0] >= 0.05:
 		trail.append([sim_time, car.x, car.y])
@@ -1185,6 +1213,7 @@ func _process(delta: float) -> void:
 		var lateral_g := car.yawRate * car.forwardSpeed
 		car_visual.rotation = Vector3(-clampf(lateral_g * 0.004, -0.06, 0.06), -view_heading, 0)
 		car_visual.pose_wheels(car.steer, car.wheelSpin)
+	_draw_ghost_and_ai(alpha)
 
 	_update_camera(dt)
 	if audio != null:
@@ -1286,7 +1315,7 @@ func _menu_key() -> void:
 	match menu.current_page():
 		"pause":
 			_set_menu(false)
-		"home", "results", "wizard", "test":
+		"home", "session_results", "wizard", "test":
 			pass
 		_:
 			menu.back()
@@ -1365,6 +1394,10 @@ func _read_input(dt: float) -> Array:
 	if autopilot:
 		throttle = 0.6
 		steer = 0.15
+	if autopilot_driver != null: # development aid: a computer driver drives our car
+		autopilot_driver.car = car
+		var c: Array = autopilot_driver.control(dt)
+		return [c[0], c[1], c[2]]
 
 	for id in Input.get_connected_joypads():
 		# Set-up controllers (transmitter dongles, Arduino joysticks, ...): also
@@ -1554,9 +1587,15 @@ func _update_laps() -> void:
 			if lap_start == null:
 				lap_start = sim_time
 				lap_valid = true
+				if ghost_on:
+					ghost.begin_lap()
 				_line_crossed()
 			elif sim_time - lap_start > 2.0:
 				var time: float = sim_time - lap_start
+				if ghost_on:
+					if ghost.end_lap(time, lap_valid) and lap_valid:
+						_toast.call_deferred("New ghost · " + _format_time(time))
+					ghost.begin_lap()
 				lap_times.append(time)
 				lap_counted.append(lap_valid)
 				if lap_valid:
@@ -1565,6 +1604,9 @@ func _update_laps() -> void:
 					var is_best: bool = best_lap == null or time < best_lap
 					if is_best:
 						best_lap = time
+					if record_track != "" and time < record_best and session_mode in ["open", "timed", "race"]:
+						record_best = time
+						_save_record.call_deferred(record_track, speed_class, time)
 					if race.active and not race.finished and race.minutes > 0:
 						race.last_cross = (RoomConnection.now_ms() - race.start_at) / 1000.0
 						if race.last_cross >= race.minutes * 60.0:
@@ -1583,6 +1625,12 @@ func _update_laps() -> void:
 							_toast("Finished! " + _format_time(race.last_cross))
 						else:
 							var left: int = race.laps - laps
+							_toast(("Last lap" if left == 1 else "%d to go" % left) + " · " + _format_time(time))
+					elif session_mode == "race":
+						if laps >= race_laps and session_state != "done":
+							_finish_ai_race()
+						else:
+							var left := race_laps - laps
 							_toast(("Last lap" if left == 1 else "%d to go" % left) + " · " + _format_time(time))
 					else:
 						_toast(("Best lap " if is_best else "Lap ") + _format_time(time))
@@ -1640,6 +1688,20 @@ func _start_session(cfg: Dictionary, with_countdown := true) -> void:
 	if cfg.track != current_track:
 		_build_world(cfg.track)
 	_reset_car()
+	_clear_ai()
+	record_track = ""
+	record_best = INF
+	if bool(cfg.get("leaderboard", false)) and client.is_signed_in():
+		record_track = str(current_track.get("id", ""))
+		_load_record.call_deferred(record_track, speed_class)
+	ghost_on = bool(cfg.get("ghost", false)) and session_mode in ["open", "timed"] and built.has_start_line
+	if ghost_on:
+		ghost.open(Ghost.key_for(current_track, speed_class))
+		ghost.make_visual(world)
+	if session_mode == "race" and not _start_ai_race(cfg):
+		session_mode = "open"
+		session.mode = "open"
+		_toast("The computer cars can't find their way round this track: open practice instead")
 	laps = 0
 	last_lap = null
 	best_lap = null
@@ -1725,6 +1787,12 @@ func _session_text() -> String:
 			return "Room %s · lobby (free practice)" % online.connection.code
 		"open":
 			return "Open practice" if session_state != "countdown" else "Get ready…"
+		"race":
+			if session_state == "countdown":
+				return "Race · get ready…"
+			if session_state == "done":
+				return "Race · finished"
+			return "P%d of %d · Lap %d/%d" % [_race_position(), ai_cars.size() + 1, mini(laps + 1, race_laps), race_laps]
 		"timed":
 			match session_state:
 				"countdown":
@@ -2051,3 +2119,197 @@ func _free_remote(id: String) -> void:
 	remotes.erase(id)
 	if r != null and is_instance_valid(r.visual):
 		r.visual.queue_free()
+
+
+# --- Ghost car and the computer drivers ------------------------------------------------
+
+## Grid, line and cars for a race against the computer; false if the cars
+## can't find their way round this track.
+func _start_ai_race(cfg: Dictionary) -> bool:
+	if not built.has_start_line:
+		return false
+	_join_field_thread()
+	if ai_line == null or ai_line_built != built:
+		ai_line = Ai.RacingLine.new()
+		ai_line_built = built
+		ai_line.build(field, built)
+	if not ai_line.ok:
+		return false
+	race_laps = int(cfg.get("race_laps", 5))
+	var skill: Dictionary = Ai.SKILLS.get(str(cfg.get("skill", "medium")), Ai.SKILLS.medium)
+	var count := clampi(int(cfg.get("ai", 3)), 1, 5)
+	var start_index: int = ai_line.nearest(Vector2(built.start_x, built.start_y))
+	for i in count:
+		var d := Ai.AiDriver.new(ai_line, skill, randf_range(0.97, 1.03))
+		d.name = AI_NAMES[i]
+		d.livery = AI_LIVERIES[i]
+		d.start_index = start_index
+		var pose := _grid_pose(i)
+		d.car = CarPhysics.create_state(pose.x, pose.y, pose.heading)
+		d.prev = Vector3(d.car.x, d.car.y, d.car.heading)
+		d.previous_side = _line_side(d.car.x, d.car.y)
+		var visual := CarVisual.new()
+		visual.livery = d.livery
+		world.add_child(visual)
+		var tag := Label3D.new()
+		tag.text = d.name
+		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		tag.font_size = 40
+		tag.outline_size = 10
+		tag.pixel_size = 0.0022
+		tag.position = Vector3(0, 0.3, 0)
+		visual.add_child(tag)
+		d.visual = visual
+		d.tag = tag
+		ai_cars.append(d)
+	# The player starts at the back of the grid.
+	var mine := _grid_pose(count)
+	car = CarPhysics.create_state(mine.x, mine.y, mine.heading)
+	prev_x = car.x
+	prev_y = car.y
+	prev_heading = car.heading
+	previous_side = _line_side(car.x, car.y)
+	colliders.set_dynamic(_ai_circles(null))
+	return true
+
+
+func _clear_ai() -> void:
+	for d in ai_cars:
+		if is_instance_valid(d.visual):
+			d.visual.queue_free()
+	ai_cars.clear()
+	if colliders != null and online == null:
+		colliders.set_dynamic(PackedFloat64Array())
+	if ghost.visual != null and is_instance_valid(ghost.visual):
+		ghost.visual.visible = false
+
+
+static func _circles_of(c, out: PackedFloat64Array) -> void:
+	var co := cos(float(c.heading))
+	var sn := sin(float(c.heading))
+	for lx: float in CarPhysics.HIT_CIRCLES:
+		out.append_array([c.x + co * lx, c.y + sn * lx, CarPhysics.HIT_RADIUS * 0.9])
+
+
+## Every car's hit circles except `skip`'s (null = the player's own).
+func _ai_circles(skip) -> PackedFloat64Array:
+	var out := PackedFloat64Array()
+	if skip != null:
+		_circles_of(car, out)
+	for d in ai_cars:
+		if d != skip:
+			_circles_of(d.car, out)
+	return out
+
+
+func _step_ai(dt: float) -> void:
+	ai_tick += 1
+	for d in ai_cars:
+		if ai_tick % 5 == 0:
+			d.ctl = d.control(dt * 5.0)
+		colliders.set_dynamic(_ai_circles(d))
+		d.prev = Vector3(d.car.x, d.car.y, d.car.heading)
+		CarPhysics.step_car(d.car, d.ctl[0], d.ctl[1], d.ctl[2], speed_class, dt, colliders, derived)
+		if d.check_stuck(dt):
+			d.prev = Vector3(d.car.x, d.car.y, d.car.heading)
+			d.previous_side = _line_side(d.car.x, d.car.y)
+		_ai_laps(d)
+	colliders.set_dynamic(_ai_circles(null)) # for the player's next step
+
+
+func _ai_laps(d) -> void:
+	var side := _line_side(d.car.x, d.car.y)
+	if _within_line(d.car.x, d.car.y) and d.previous_side < 0.0 and side >= 0.0:
+		if d.lap_start == null:
+			d.lap_start = sim_time
+		elif sim_time - d.lap_start > 2.0:
+			var time: float = sim_time - d.lap_start
+			d.laps += 1
+			d.best_lap = time if d.best_lap == null else minf(d.best_lap, time)
+			d.lap_start = sim_time
+			if d.laps >= race_laps and not d.finished:
+				d.finished = true
+				d.finish_time = sim_time - go_time
+	d.previous_side = side
+
+
+## How far round a car is: laps, plus the way round this lap (the grid,
+## before the first crossing, counts as just short of the line).
+func _progress(c, car_laps: int, started: bool, around := -1) -> float:
+	var n: int = ai_line.points.size()
+	var i: int = ai_line.nearest(Vector2(c.x, c.y), around)
+	var frac := float((i - ai_cars[0].start_index + n) % n) / n
+	if not started and frac > 0.5:
+		frac -= 1.0
+	return car_laps + frac
+
+
+func _race_position() -> int:
+	if ai_cars.is_empty():
+		return 1
+	var mine := _progress(car, laps, lap_start != null)
+	var pos := 1
+	for d in ai_cars:
+		var theirs: float = INF if d.finished else _progress(d.car, d.laps, d.lap_start != null, d.index)
+		if theirs > mine:
+			pos += 1
+	return pos
+
+
+func _finish_ai_race() -> void:
+	session_state = "done"
+	_beep(1320.0, 0.8)
+	var total := sim_time - go_time
+	var rows := [{"name": _driver_name(), "you": true, "finished": true, "time": total, "laps": laps, "best": best_lap, "progress": INF}]
+	for d in ai_cars:
+		rows.append({"name": d.name, "you": false, "finished": d.finished, "time": d.finish_time, "laps": d.laps,
+			"best": d.best_lap, "progress": _progress(d.car, d.laps, d.lap_start != null, d.index)})
+	rows.sort_custom(func(a, b) -> bool:
+		if a.finished != b.finished:
+			return a.finished
+		if a.finished:
+			return a.time < b.time
+		return a.progress > b.progress)
+	var track_name: String = str(current_track.get("name", ""))
+	menu.show_race_results({"track": track_name if track_name.strip_edges() != "" else "(unnamed track)",
+		"laps": race_laps, "skill": str(session.get("skill", "medium")), "rows": rows,
+		"lap_times": lap_times.duplicate(), "lap_valid": lap_counted.duplicate(), "best": best_lap})
+	_set_menu(true)
+
+
+func _draw_ghost_and_ai(alpha: float) -> void:
+	if ghost_on and ghost.visual != null and is_instance_valid(ghost.visual):
+		var pose = ghost.pose_at(sim_time - lap_start) if lap_start != null and session_state != "countdown" else null
+		ghost.visual.visible = pose != null
+		if pose != null:
+			ghost.visual.position = Vector3(pose.x, 0, pose.y)
+			ghost.visual.rotation = Vector3(0, -pose.heading, 0)
+			ghost.visual.pose_wheels(pose.steer, 0.0)
+	for d in ai_cars:
+		var c = d.car
+		var p: Vector3 = d.prev
+		var x: float = lerpf(p.x, c.x, alpha)
+		var y: float = lerpf(p.y, c.y, alpha)
+		d.visual.position = Vector3(x, 0, y)
+		var lateral_g: float = c.yawRate * c.forwardSpeed
+		d.visual.rotation = Vector3(-clampf(lateral_g * 0.004, -0.06, 0.06), -lerp_angle(p.z, c.heading, alpha), 0)
+		d.visual.pose_wheels(c.steer, c.wheelSpin)
+
+
+# --- Lap records (leaderboards on website tracks) ---------------------------------------
+
+func _load_record(track_id: String, cls: String) -> void:
+	var t: float = await client.my_lap_record(track_id, cls)
+	if record_track == track_id and speed_class == cls:
+		record_best = minf(record_best, t)
+
+
+## A new personal best on this track: one write, only when it improves.
+func _save_record(track_id: String, cls: String, time: float) -> void:
+	var code: int = await client.save_lap_record(track_id, str(current_track.get("name", "")), cls, time,
+		_driver_name(), str(setup.get("name", "")))
+	if code == 200:
+		_toast("New lap record for you · %s on the leaderboard" % _format_time(time))
+	elif code == 403:
+		# Someone (you, elsewhere) already has a faster one stored.
+		record_best = minf(record_best, await client.my_lap_record(track_id, cls))

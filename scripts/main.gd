@@ -1,6 +1,6 @@
 ## The drive sim: port of the simulation loop, input, cameras and lap timing
 ## in components/drive/TrackDriveSim.tsx (no online rooms, setup sheet,
-## timing board or VR menu in this prototype).
+## or timing board in this prototype).
 extends Node3D
 
 const TrackGeometry = preload("res://scripts/track_geometry.gd")
@@ -11,6 +11,8 @@ const LaneLine = preload("res://scripts/lane_line.gd")
 const HallBuilder = preload("res://scripts/hall_builder.gd")
 const CarVisual = preload("res://scripts/car_visual.gd")
 const TrackLoader = preload("res://scripts/track_loader.gd")
+const ControllerConfig = preload("res://scripts/controller_config.gd")
+const Menu = preload("res://scripts/menu.gd")
 
 const PHYSICS_DT := 1.0 / 500.0
 const ROSTRUM_HEIGHT := HallBuilder.ROSTRUM_HEIGHT
@@ -95,10 +97,36 @@ var toast_timer := 0.0
 var file_dialog: FileDialog
 var autopilot := false
 
+# Menu: an overlay on the desktop, a panel in front of the player in VR.
+var menu: Menu
+var menu_open := false
+var menu_centre: CenterContainer
+var vr_panel: MeshInstance3D
+var vr_viewport: SubViewport
+var laser: MeshInstance3D
+var pointer_down := false
+var mouse_cursor: ColorRect # the desktop mouse's cursor on the VR panel
+var mouse_px := Vector2(-1, -1)
+var mouse_used_ms := -100000
+var place_panel := 0 # frames left to (re)place the VR panel
+var bindings: Dictionary = {}
+
+# Display settings, kept between runs (menu: Colours, VR resolution).
+const SETTINGS_PATH := "user://settings.json"
+## Linear matches the web sim's Neutral tone mapping below the highlights
+## (Godot has no Neutral); the others are there to compare.
+const COLOUR_MODES := ["linear", "aces", "filmic", "agx"]
+const COLOUR_LABELS := {"linear": "Vivid (like web)", "aces": "ACES", "filmic": "Filmic", "agx": "AgX (soft)"}
+const VR_SCALES := [1.0, 1.25, 1.5, 1.75]
+var settings := {"colour": "linear", "vr_scale": 1.0, "vr_drive": false}
+
 
 func _ready() -> void:
+	_load_settings()
 	_build_scene_graph()
 	_start_xr()
+	bindings = ControllerConfig.load_bindings()
+	_build_menu()
 	var args := _args()
 	setup = CarSetup.normalise(_read_json(args.get("setup", ""))) if args.has("setup") else CarSetup.default_setup()
 	derived = CarSetup.derive(setup)
@@ -106,8 +134,14 @@ func _ready() -> void:
 		speed_class = args["class"]
 	var path: String = args.get("track", "res://tracks/sample.json")
 	_open_track_file(path, int(args.get("index", "0")))
-	if args.has("camera") and args["camera"] in DESKTOP_CAMERAS:
+	if args.has("camera") and args["camera"] in (VR_CAMERAS if in_vr else DESKTOP_CAMERAS):
 		camera_mode = args["camera"]
+	if args.has("menu"): # development aid: --menu=main|devices|wizard
+		_set_menu(true)
+		if args["menu"] == "devices":
+			menu._show_page("devices")
+		elif args["menu"] == "wizard" and not Input.get_connected_joypads().is_empty():
+			menu._start_setup(Input.get_connected_joypads()[0])
 	if args.has("screenshot"):
 		_take_screenshot(args["screenshot"], float(args.get("drive", "0")))
 
@@ -153,6 +187,37 @@ func _read_json(path: String):
 
 # --- Scene graph and rendering ------------------------------------------------
 
+func _load_settings() -> void:
+	var data = _read_json(SETTINGS_PATH) if FileAccess.file_exists(SETTINGS_PATH) else null
+	if data is Dictionary:
+		if COLOUR_MODES.has(data.get("colour")):
+			settings.colour = data.colour
+		if data.get("vr_drive") is bool:
+			settings.vr_drive = data.vr_drive
+		if data.get("vr_scale") is float:
+			settings.vr_scale = clampf(data.vr_scale, 0.5, 2.0)
+
+
+func _save_settings() -> void:
+	var f := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(settings))
+
+
+func _apply_colour() -> void:
+	var mode_name := "TONE_MAPPER_" + String(settings.colour).to_upper()
+	if mode_name in ClassDB.class_get_enum_constants("Environment", "ToneMapper"):
+		env.set("tonemap_mode", ClassDB.class_get_integer_constant("Environment", mode_name))
+	else:
+		env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+
+
+## Headset render resolution relative to what the runtime recommends.
+func _apply_vr_scale() -> void:
+	if xr_interface != null and "render_target_size_multiplier" in xr_interface:
+		xr_interface.set("render_target_size_multiplier", float(settings.vr_scale))
+
+
 func _build_scene_graph() -> void:
 	env = Environment.new()
 	env.background_mode = Environment.BG_COLOR
@@ -169,8 +234,7 @@ func _build_scene_graph() -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_energy = 0.8
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	var tonemappers := ClassDB.class_get_enum_constants("Environment", "ToneMapper")
-	env.set("tonemap_mode", ClassDB.class_get_integer_constant("Environment", "TONE_MAPPER_AGX") if "TONE_MAPPER_AGX" in tonemappers else int(Environment.TONE_MAPPER_FILMIC))
+	_apply_colour()
 	env.tonemap_exposure = 1.15
 	env.ssao_enabled = true
 	env.ssao_radius = 0.6
@@ -250,30 +314,109 @@ func _build_scene_graph() -> void:
 	help_label.add_theme_font_size_override("font_size", 15)
 	help_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	help_label.add_theme_constant_override("outline_size", 5)
-	help_label.text = "W/↑ throttle · S/↓ brake · A D/← → steer · Space marshal · R reset · C camera\n" \
-		+ "1/2/3 speed class · O open track JSON · PgUp/PgDn next track in file · G toggle SDFGI · H hide help · Esc quit\n" \
-		+ "Gamepad: RT throttle, LT brake, left stick steer, B reset, Y camera\n" \
-		+ "VR: right trigger throttle, left trigger brake, stick steer, A/X reset, B camera, Y recentre"
+	help_label.text = "Esc/Tab menu (tracks, speed class, camera, controller setup) · W/↑ throttle · S/↓ brake · A D/← → steer\n" \
+		+ "Space marshal · R reset · C camera · 1/2/3 speed class · O open track JSON · PgUp/PgDn next track · G SDFGI · H hide help\n" \
+		+ "Gamepad: RT throttle, LT brake, left stick steer, B reset, Y camera, Start menu\n" \
+		+ "VR: right trigger throttle, left trigger brake, stick steer, A/X reset, B camera, left Y menu"
 	layer.add_child(help_label)
 
 
 func _start_xr() -> void:
-	if _args().has("desktop"):
-		return
 	xr_interface = XRServer.find_interface("OpenXR")
-	if xr_interface != null and xr_interface.is_initialized():
-		in_vr = true
-		# The headset paces frames; the window's vsync would only get in the way.
-		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
-		get_viewport().use_xr = true
-		xr_cam.current = true
+	_apply_vr_scale() # before the first frame, when the headset's buffers are made
+	if _xr_ready():
 		if xr_interface.has_signal("session_begun"):
 			xr_interface.connect("session_begun", _recentre)
 		if xr_interface.has_signal("pose_recentered"):
 			xr_interface.connect("pose_recentered", _recentre)
 		print("OpenXR started")
+		if not _args().has("desktop"):
+			_apply_vr(true)
 	else:
 		print("OpenXR not available: desktop mode")
+
+
+func _vr_size_text() -> String:
+	if not _xr_ready():
+		return ""
+	var size := xr_interface.get_render_target_size()
+	return "%d × %d per eye" % [size.x, size.y]
+
+
+func _xr_ready() -> bool:
+	return xr_interface != null and xr_interface.is_initialized()
+
+
+## Switches between the headset and the desktop window in place. Only possible
+## when OpenXR started with the app (Godot can't start it later); otherwise
+## _restart_in_vr() relaunches the app.
+func _apply_vr(on: bool) -> void:
+	in_vr = on
+	get_viewport().use_xr = on
+	# The headset paces frames in VR; the window's vsync would only get in the way.
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED if on else DisplayServer.VSYNC_ENABLED)
+	if on:
+		xr_cam.current = true
+		if not VR_CAMERAS.has(camera_mode):
+			camera_mode = "rostrum"
+	else:
+		desk_cam.current = true
+		# The window's 2D size stays at the headset's resolution after XR
+		# rendering stops; re-applying the scale makes it match the window
+		# again (otherwise mouse clicks land in the wrong place).
+		get_window().content_scale_factor = get_window().content_scale_factor
+		origin.world_scale = 1.0
+		vr_hud.visible = false
+		rostrum_board.visible = false
+		laser.visible = false
+	cam_initialised = false
+	if menu != null:
+		_host_menu()
+		if menu_open:
+			_set_menu(true)
+
+
+## Relaunch the app with the same track, class and camera, letting OpenXR
+## start this time (if no headset is found it comes back on the desktop).
+func _restart_in_vr() -> void:
+	var engine_args := _restart_args()
+	var pid := OS.create_instance(engine_args)
+	print("Restarting for VR: ", engine_args, " pid ", pid)
+	if pid <= 0:
+		_toast("Couldn't restart: quit and start again with the headset connected")
+		return
+	get_tree().quit()
+
+
+func _restart_args() -> PackedStringArray:
+	var engine_args: PackedStringArray = []
+	var skip := false
+	for a in OS.get_cmdline_args():
+		if skip:
+			skip = false
+			continue
+		if a == "--xr-mode":
+			skip = true
+			continue
+		if a.begins_with("--xr-mode="):
+			continue
+		engine_args.append(a)
+	var user_args: PackedStringArray = []
+	for a in OS.get_cmdline_user_args():
+		if a == "--desktop" or a.begins_with("--track=") or a.begins_with("--index=") 				or a.begins_with("--class=") or a.begins_with("--camera=") or a.begins_with("--menu="):
+			continue
+		user_args.append(a)
+	user_args.append("--track=" + ProjectSettings.globalize_path(track_path))
+	user_args.append("--index=%d" % track_index)
+	user_args.append("--class=" + speed_class)
+	if VR_CAMERAS.has(camera_mode):
+		user_args.append("--camera=" + camera_mode)
+	if not OS.has_feature("template") and not engine_args.has("--path"):
+		# Running from the editor binary: tell the new instance where the project is.
+		engine_args = PackedStringArray(["--path", ProjectSettings.globalize_path("res://")]) + engine_args
+	engine_args.append_array(["--xr-mode", "on", "--"])
+	engine_args.append_array(user_args)
+	return engine_args
 
 
 func _recentre() -> void:
@@ -281,6 +424,250 @@ func _recentre() -> void:
 	# the origin, the floor stays at the floor.
 	XRServer.center_on_hmd(XRServer.RESET_BUT_KEEP_TILT, true)
 	cam_initialised = false
+
+
+# --- Menu ------------------------------------------------------------------------
+
+func _build_menu() -> void:
+	menu = Menu.new()
+	menu.bindings = bindings
+	menu.action.connect(_on_menu_action)
+	menu.bindings_changed.connect(func(b: Dictionary) -> void: bindings = b)
+	menu.resized.connect(_fit_vr_panel)
+	# Both hosts are built; the menu moves between them when switching VR on/off.
+	# VR: drawn into a texture shown on a panel; the controller's laser clicks it.
+	vr_viewport = SubViewport.new()
+	vr_viewport.size = Vector2i(Menu.SIZE)
+	vr_viewport.transparent_bg = true
+	vr_viewport.gui_embed_subwindows = true
+	vr_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+	add_child(vr_viewport)
+	vr_panel = MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Menu.SIZE / 1000.0 # 1 px = 1 mm
+	vr_panel.mesh = quad
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	# Drawn in the transparent pass with no depth test, so it's always on top:
+	# in the opaque pass nearer things (the rostrum rail, posts) could cover it.
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.no_depth_test = true
+	mat.render_priority = 10
+	mat.albedo_texture = vr_viewport.get_texture()
+	vr_panel.mesh.surface_set_material(0, mat)
+	vr_panel.visible = false
+	origin.add_child(vr_panel)
+	laser = MeshInstance3D.new()
+	var beam := BoxMesh.new()
+	beam.size = Vector3(0.003, 0.003, 1.0)
+	laser.mesh = beam
+	var lmat := StandardMaterial3D.new()
+	lmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	lmat.albedo_color = Color(1.0, 0.6, 0.2)
+	lmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	lmat.no_depth_test = true
+	lmat.render_priority = 11
+	beam.material = lmat
+	laser.visible = false
+	origin.add_child(laser)
+	mouse_cursor = ColorRect.new()
+	mouse_cursor.color = Color(1.0, 0.6, 0.2)
+	mouse_cursor.size = Vector2(14, 14)
+	mouse_cursor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mouse_cursor.visible = false
+	mouse_cursor.z_index = 100
+	vr_viewport.add_child(mouse_cursor)
+	# Point with the aim pose (along the controller), not the grip.
+	left_ctrl.pose = &"aim"
+	right_ctrl.pose = &"aim"
+	var layer := CanvasLayer.new()
+	layer.layer = 5
+	add_child(layer)
+	menu_centre = CenterContainer.new()
+	menu_centre.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	menu_centre.visible = false
+	layer.add_child(menu_centre)
+	_host_menu()
+
+
+## The VR panel's texture and quad follow the menu's actual size (it grows if
+## its contents need more room), at 1 px = 1 mm.
+func _fit_vr_panel() -> void:
+	if vr_viewport == null:
+		return
+	var px := Vector2i(menu.size.ceil())
+	if vr_viewport.size != px:
+		vr_viewport.size = px
+		(vr_panel.mesh as QuadMesh).size = Vector2(px) / 1000.0
+
+
+func _host_menu() -> void:
+	var host: Node = vr_viewport if in_vr else menu_centre
+	if menu.get_parent() != host:
+		if menu.get_parent() != null:
+			menu.get_parent().remove_child(menu)
+		host.add_child(menu)
+	if in_vr:
+		# It keeps the position the desktop's centring gave it; in the panel's
+		# texture it must sit at the top-left corner.
+		menu.position = Vector2.ZERO
+	vr_panel.visible = in_vr and menu_open
+	menu_centre.visible = not in_vr and menu_open
+	_fit_vr_panel()
+
+
+func _menu_state() -> Dictionary:
+	return {
+		"tracks": tracks, "track_index": track_index, "speed_class": speed_class,
+		"camera_mode": camera_mode, "cameras": VR_CAMERAS if in_vr else DESKTOP_CAMERAS,
+		"camera_labels": CAMERA_LABELS, "in_vr": in_vr, "xr_ready": _xr_ready(),
+		"colour": COLOUR_LABELS[settings.colour],
+		"vr_scale": "%d%%" % roundi(float(settings.vr_scale) * 100.0),
+		"vr_size": _vr_size_text(),
+		"vr_drive": settings.vr_drive,
+	}
+
+
+func _set_menu(open: bool) -> void:
+	menu_open = open
+	if open:
+		menu.open()
+		menu.refresh(_menu_state())
+	vr_panel.visible = open and in_vr
+	laser.visible = false
+	if in_vr:
+		place_panel = 3 if open else 0 # the headset pose catches up with a rig change a frame late
+	vr_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if open and in_vr else SubViewport.UPDATE_DISABLED
+	menu_centre.visible = open and not in_vr
+	if not open:
+		pointer_down = false
+	# In VR the desktop mouse moves a cursor on the panel (captured so it
+	# doesn't run off the edge of the screen).
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if open and in_vr else Input.MOUSE_MODE_VISIBLE
+	if mouse_cursor != null:
+		mouse_cursor.visible = false
+
+
+## In front of the player at chest height, facing them (in origin space, so it
+## follows the chase rig and scales with it). Done after the rig has moved.
+func _place_vr_panel() -> void:
+	var s := origin.world_scale
+	var cam := xr_cam.transform
+	var fwd := -cam.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized() if fwd.length() > 0.01 else Vector3.FORWARD
+	var pos := cam.origin + fwd * 1.0 * s + Vector3(0, -0.2 * s, 0)
+	vr_panel.transform = Transform3D(Basis.looking_at(-fwd, Vector3.UP, true).scaled(Vector3.ONE * s), pos)
+
+
+func _on_menu_action(what: String, arg) -> void:
+	match what:
+		"resume":
+			_set_menu(false)
+		"reset":
+			_reset_car()
+			_set_menu(false)
+		"marshal":
+			_marshal()
+			_set_menu(false)
+		"track":
+			if int(arg) != track_index:
+				track_index = int(arg)
+				_build_world(tracks[track_index])
+			_set_menu(false)
+		"open_file":
+			_open_dialog()
+		"class":
+			_set_class(arg)
+			menu.refresh(_menu_state())
+		"camera":
+			camera_mode = arg
+			cam_initialised = false
+			menu.refresh(_menu_state())
+			if in_vr:
+				_set_menu(true) # the rig moved: bring the panel along
+		"vr":
+			if in_vr:
+				_apply_vr(false)
+				_toast("Desktop")
+			elif _xr_ready():
+				_apply_vr(true)
+				_toast("VR")
+			else:
+				_restart_in_vr()
+		"colour":
+			settings.colour = COLOUR_MODES[(COLOUR_MODES.find(settings.colour) + 1) % COLOUR_MODES.size()]
+			_apply_colour()
+			_save_settings()
+			menu.refresh(_menu_state())
+		"vr_scale":
+			var i := VR_SCALES.find(float(settings.vr_scale))
+			settings.vr_scale = VR_SCALES[(i + 1) % VR_SCALES.size()]
+			_apply_vr_scale()
+			_save_settings()
+			menu.refresh(_menu_state())
+		"vr_drive":
+			settings.vr_drive = bool(arg)
+			_save_settings()
+		"recentre":
+			_recentre()
+			_set_menu(true)
+		"quit":
+			get_tree().quit()
+
+
+## VR: a laser from the controller; where it meets the panel becomes the mouse,
+## the trigger clicks and the thumbstick scrolls.
+func _update_vr_pointer() -> void:
+	var ctrl: XRController3D = right_ctrl if right_ctrl.get_is_active() else left_ctrl
+	if not ctrl.get_is_active():
+		laser.visible = false
+		return
+	var from := ctrl.global_position
+	var dir := -ctrl.global_basis.z.normalized()
+	var panel := vr_panel.global_transform
+	var normal := panel.basis.z.normalized()
+	var denom := dir.dot(normal)
+	var hit := false
+	var pixel := Vector2.ZERO
+	var length := 2.0 * origin.world_scale
+	if absf(denom) > 1e-4:
+		var t := (panel.origin - from).dot(normal) / denom
+		if t > 0.0:
+			var local := panel.affine_inverse() * (from + dir * t)
+			var px := Vector2(vr_viewport.size)
+			var half: Vector2 = px / 2000.0
+			if absf(local.x) <= half.x and absf(local.y) <= half.y:
+				hit = true
+				length = t
+				pixel = Vector2((local.x / half.x + 1.0) * 0.5 * px.x, (1.0 - local.y / half.y) * 0.5 * px.y)
+	laser.visible = true
+	var s := origin.world_scale
+	laser.global_transform = Transform3D(Basis.looking_at(dir, Vector3.UP).scaled(Vector3(s, s, length)), from + dir * length * 0.5)
+	if not hit or Time.get_ticks_msec() - mouse_used_ms < 1500:
+		return # the mouse was used just now: leave the cursor where it is
+	var motion := InputEventMouseMotion.new()
+	motion.position = pixel
+	motion.global_position = pixel
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT if pointer_down else 0
+	vr_viewport.push_input(motion)
+	var down := ctrl.get_float(&"trigger") > 0.6
+	if down != pointer_down:
+		pointer_down = down
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = down
+		click.position = pixel
+		click.global_position = pixel
+		vr_viewport.push_input(click)
+	var stick_y := ctrl.get_vector2(&"primary").y
+	if absf(stick_y) > 0.5 and Engine.get_process_frames() % 6 == 0:
+		var wheel := InputEventMouseButton.new()
+		wheel.button_index = MOUSE_BUTTON_WHEEL_UP if stick_y > 0.0 else MOUSE_BUTTON_WHEEL_DOWN
+		wheel.pressed = true
+		wheel.position = pixel
+		wheel.global_position = pixel
+		vr_viewport.push_input(wheel)
 
 
 # --- Tracks ---------------------------------------------------------------------
@@ -417,7 +804,10 @@ func _process(delta: float) -> void:
 	var input := _read_input(dt)
 
 	car.impact = 0.0
-	accumulator += dt
+	# The car waits while the menu is open.
+	accumulator = 0.0 if menu_open else accumulator + dt
+	if menu_open and in_vr:
+		_update_vr_pointer()
 	while accumulator >= PHYSICS_DT:
 		prev_x = car.x
 		prev_y = car.y
@@ -446,6 +836,9 @@ func _process(delta: float) -> void:
 		car_visual.pose_wheels(car.steer, car.wheelSpin)
 
 	_update_camera(dt)
+	if place_panel > 0:
+		place_panel -= 1
+		_place_vr_panel()
 
 	hud_timer += dt
 	if hud_timer > 0.1:
@@ -458,6 +851,33 @@ func _process(delta: float) -> void:
 
 
 # --- Input -------------------------------------------------------------------------
+
+## VR menu: the desktop mouse drives a cursor on the panel.
+func _input(event: InputEvent) -> void:
+	if not (in_vr and menu_open and vr_viewport != null):
+		return
+	if not (event is InputEventMouseMotion or event is InputEventMouseButton):
+		return
+	get_viewport().set_input_as_handled()
+	var px := Vector2(vr_viewport.size)
+	if mouse_px.x < 0.0:
+		mouse_px = px / 2.0
+	mouse_used_ms = Time.get_ticks_msec()
+	if event is InputEventMouseMotion:
+		mouse_px = (mouse_px + event.relative).clamp(Vector2.ZERO, px - Vector2.ONE)
+		var motion := InputEventMouseMotion.new()
+		motion.position = mouse_px
+		motion.global_position = mouse_px
+		motion.button_mask = event.button_mask
+		vr_viewport.push_input(motion)
+	else:
+		var click: InputEventMouseButton = event.duplicate()
+		click.position = mouse_px
+		click.global_position = mouse_px
+		vr_viewport.push_input(click)
+	mouse_cursor.visible = true
+	mouse_cursor.position = mouse_px - mouse_cursor.size / 2.0
+
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -486,8 +906,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_toast("SDFGI " + ("on" if env.sdfgi_enabled else "off"))
 			KEY_H:
 				help_label.visible = not help_label.visible
-			KEY_ESCAPE:
-				get_tree().quit()
+			KEY_ESCAPE, KEY_TAB:
+				_set_menu(not menu_open)
 
 
 func _set_class(c: String) -> void:
@@ -539,7 +959,14 @@ func _arm(key: String, at_rest: bool) -> bool:
 
 ## Returns [throttle, brake, steer].
 func _read_input(dt: float) -> Array:
-	if file_dialog != null and file_dialog.visible:
+	# Menu buttons still work while it's open; driving doesn't.
+	for id in Input.get_connected_joypads():
+		if Input.is_joy_known(id) and not bindings.has(ControllerConfig.device_key(id)):
+			if _edge("pad%d-menu" % id, Input.is_joy_button_pressed(id, JOY_BUTTON_START)):
+				_set_menu(not menu_open)
+	if in_vr and left_ctrl.get_is_active() and _edge("left-b", left_ctrl.is_button_pressed(&"by_button")):
+		_set_menu(not menu_open) # left Y opens the menu, as in the web sim
+	if menu_open or (file_dialog != null and file_dialog.visible):
 		return [0.0, 0.0, 0.0]
 	# Keyboard (steering ramps in like a servo rather than snapping).
 	var left := _key(KEY_LEFT) or _key(KEY_A)
@@ -554,8 +981,25 @@ func _read_input(dt: float) -> Array:
 		throttle = 0.6
 		steer = 0.15
 
-	# Gamepads with a known (standard) mapping.
 	for id in Input.get_connected_joypads():
+		# Set-up controllers (transmitter dongles, Arduino joysticks, ...): also
+		# work in VR, e.g. a transmitter on the PC streaming to a headset.
+		var binding = bindings.get(ControllerConfig.device_key(id))
+		if binding != null:
+			if not ControllerConfig.has_reported(id):
+				continue
+			var bound := ControllerConfig.read_bound(id, binding)
+			if absf(bound.steer) > absf(steer):
+				steer = bound.steer
+			throttle = maxf(throttle, bound.throttle)
+			brake = maxf(brake, bound.brake)
+			if _edge("pad%d-reset" % id, bound.reset):
+				_reset_car()
+				_toast("Reset")
+			if _edge("pad%d-camera" % id, bound.camera):
+				_cycle_camera()
+			continue
+		# Otherwise only gamepads with a known (standard) mapping.
 		if not Input.is_joy_known(id):
 			continue
 		var rt := Input.get_joy_axis(id, JOY_AXIS_TRIGGER_RIGHT)
@@ -574,8 +1018,9 @@ func _read_input(dt: float) -> Array:
 		if _edge("pad%d-camera" % id, Input.is_joy_button_pressed(id, JOY_BUTTON_Y)):
 			_cycle_camera()
 
-	# VR controllers.
-	if in_vr:
+	# VR controllers: only drive if chosen in Controllers… (by default they
+	# just open and point at the menu, so they can't fight a transmitter).
+	if in_vr and settings.vr_drive:
 		for ctrl in [left_ctrl, right_ctrl]:
 			var c: XRController3D = ctrl
 			if not c.get_is_active():
@@ -584,12 +1029,8 @@ func _read_input(dt: float) -> Array:
 			if _edge(hand + "-a", c.is_button_pressed(&"ax_button")):
 				_reset_car()
 				_toast("Reset")
-			if _edge(hand + "-b", c.is_button_pressed(&"by_button")):
-				if hand == "left":
-					_recentre()
-					_toast("Recentred")
-				else:
-					_cycle_camera()
+			if hand == "right" and _edge("right-b", c.is_button_pressed(&"by_button")):
+				_cycle_camera()
 			var trigger := c.get_float(&"trigger")
 			var stick := c.get_vector2(&"primary")
 			var stick_x := _deadzone(stick.x, 0.12)

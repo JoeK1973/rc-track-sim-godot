@@ -11,7 +11,7 @@ async function save(canvas, name) {
   log(name + " " + res.status + " " + blob.size);
 }
 try {
-  for (const id of ["blaze"]) {
+  for (const id of ["blaze", "venom", "silver", "scarlet", "sunburst"]) {
     const atlas = document.createElement("canvas"); atlas.width = ATLAS; atlas.height = ATLAS;
     paintBodyAtlas(atlas, LIVERIES[id]);
     await save(atlas, `body_atlas_${id}.png`);

@@ -8,12 +8,15 @@ const ControllerConfig = preload("res://scripts/controller_config.gd")
 const CarPhysics = preload("res://scripts/car_physics.gd")
 const SetupSheet = preload("res://scripts/setup_sheet.gd")
 const SinglePlayerPage = preload("res://scripts/single_player_page.gd")
+const MultiplayerPage = preload("res://scripts/multiplayer_page.gd")
 
 ## Asks the main scene to do something: "resume", "reset", "marshal",
 ## "restart", "main_menu", "start" (session dict), "prefs" (single player
 ## choices), "open_file", "camera" (mode), "colour", "vr_scale", "volume",
 ## "vr", "vr_drive", "recentre", "setup" (setup dictionary, after every change
-## on the setup sheet), "quit".
+## on the setup sheet), "quit"; online rooms: "online_host" (session dict),
+## "online_join" (code), "online_leave", "online_start_race", "online_laps" (n),
+## "online_lobby", "online_drive".
 signal action(name: String, arg)
 ## The controller bindings were changed and saved.
 signal bindings_changed(bindings: Dictionary)
@@ -37,6 +40,10 @@ var client # FirebaseClient, set by the main scene
 var _pages: Dictionary = {}
 var _nav: Array = [] # pages to go back to
 var _single: SinglePlayerPage
+var _multi: MultiplayerPage
+var _pause_restart: Button
+var _pause_main: Button
+var _pause_room: Button
 var _account_label: Label
 var _account_button: Button
 var _email: LineEdit
@@ -116,6 +123,9 @@ func _ready() -> void:
 	_single = SinglePlayerPage.new()
 	_single.request.connect(_on_single_request)
 	_add_page(stack, "single", _single)
+	_multi = MultiplayerPage.new()
+	_multi.request.connect(_on_multi_request)
+	_add_page(stack, "multi", _multi)
 	_show_page("home")
 
 
@@ -284,9 +294,11 @@ func _build_home(p: VBoxContainer) -> void:
 	col.add_theme_constant_override("separation", 14)
 	col.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	p.add_child(col)
-	_big_button("Single player", func() -> void: go("single"), col)
-	var multi := _big_button("Multiplayer  (coming soon)", func() -> void: pass, col)
-	multi.disabled = true
+	_big_button("Single player", func() -> void:
+		_single.host_mode = false
+		_single.refresh()
+		go("single"), col)
+	_big_button("Multiplayer", func() -> void: go("multi"), col)
 	var designer := _big_button("Track designer  (coming soon)", func() -> void: pass, col)
 	designer.disabled = true
 	_big_button("Options", func() -> void: go("options"), col)
@@ -315,6 +327,8 @@ func refresh_account() -> void:
 	_single.client = client
 	_single.clear_online()
 	_single.refresh()
+	_multi.client = client
+	_multi.refresh()
 
 
 # --- Sign in -------------------------------------------------------------------------
@@ -405,8 +419,41 @@ func _on_single_request(what: String, arg) -> void:
 			go("signin")
 		"setup":
 			go("setup")
+		"host":
+			action.emit("online_host", arg)
 		_:
 			action.emit(what, arg)
+
+
+# --- Multiplayer ---------------------------------------------------------------------
+
+func _on_multi_request(what: String, arg) -> void:
+	match what:
+		"back":
+			back()
+		"sign_in":
+			go("signin")
+		"host":
+			_single.host_mode = true
+			_single.refresh()
+			go("single")
+		_:
+			action.emit("online_" + what, arg)
+
+
+## The room being raced in (null when not in one).
+func set_online(race) -> void:
+	_multi.race = race
+	if race != null and not race.changed.is_connected(_multi.refresh):
+		race.changed.connect(_multi.refresh)
+	_multi.refresh()
+
+
+## While hosting or joining: busy, and the error if it failed.
+func set_online_busy(busy: bool, error := "") -> void:
+	_multi.busy = busy
+	_multi.error = error
+	_multi.refresh()
 
 
 # --- Options -------------------------------------------------------------------------
@@ -448,8 +495,9 @@ func _build_pause(p: VBoxContainer) -> void:
 	_button("Setup sheet…", func() -> void: go("setup"), r)
 	_button("Options…", func() -> void: go("options"), r)
 	r = _row(p)
-	_button("Restart session", func() -> void: action.emit("restart", null), r)
-	_button("Main menu", func() -> void: action.emit("main_menu", null), r)
+	_pause_room = _button("Room…", func() -> void: go("multi"), r)
+	_pause_restart = _button("Restart session", func() -> void: action.emit("restart", null), r)
+	_pause_main = _button("Main menu", func() -> void: action.emit("main_menu", null), r)
 
 
 # --- Results -------------------------------------------------------------------------
@@ -505,6 +553,10 @@ func refresh(s: Dictionary) -> void:
 		b.set_pressed_no_signal(mode == s.camera_mode)
 	_recentre_button.visible = s.in_vr
 	_session_label.text = s.get("session_text", "")
+	var online: bool = s.get("online", false)
+	_pause_room.visible = online
+	_pause_restart.visible = not online
+	_pause_main.text = "Leave room" if online else "Main menu"
 	_vr_drive.set_pressed_no_signal(s.vr_drive)
 	_colour_button.text = "Colours: " + s.colour
 	_scale_button.text = "VR resolution: " + s.vr_scale

@@ -17,6 +17,8 @@ const CarAudio = preload("res://scripts/car_audio.gd")
 const TimingBoard = preload("res://scripts/timing_board.gd")
 const GroundBake = preload("res://scripts/ground_bake.gd")
 const FirebaseClient = preload("res://scripts/firebase_client.gd")
+const RoomConnection = preload("res://scripts/online/room_connection.gd")
+const OnlineRace = preload("res://scripts/online/online_race.gd")
 
 const PHYSICS_DT := 1.0 / 500.0
 const ROSTRUM_HEIGHT := HallBuilder.ROSTRUM_HEIGHT
@@ -145,6 +147,14 @@ const SESSION_TRACK_PATH := "user://cache/session_track.json"
 const VOLUMES := [1.0, 0.75, 0.5, 0.25, 0.0]
 const CURRENT_SETUP_PATH := "user://current_setup.json"
 
+# Online rooms (shared with the website).
+var online: OnlineRace = null
+var online_busy := false
+## The race in progress: grid start, countdown, laps to go (as the web sim).
+var race := {"active": false, "start_at": 0.0, "laps": 0, "last_cross": -1.0, "finished": false, "go": false, "count": 0}
+var remotes := {} # id -> {visual, tag, seen}
+var _last_phase := ""
+
 
 func _ready() -> void:
 	_load_settings()
@@ -152,6 +162,7 @@ func _ready() -> void:
 	_start_xr()
 	bindings = ControllerConfig.load_bindings()
 	_build_menu()
+	get_tree().auto_accept_quit = false # _quit() leaves any online room first
 	client = FirebaseClient.new()
 	add_child(client)
 	menu.client = client
@@ -181,11 +192,11 @@ func _ready() -> void:
 		_start_session({"track": tracks[track_index], "mode": "open", "minutes": 5, "speed_class": speed_class}, false)
 	elif not args.has("menu"):
 		_set_menu(true, "home")
-	if args.has("menu"): # development aid: --menu=home|single|options|pause|setup|devices|wizard
+	if args.has("menu"): # development aid: --menu=home|single|multi|options|pause|setup|devices|wizard
 		if args["menu"] == "pause":
 			_start_session({"track": tracks[track_index], "mode": "open", "minutes": 5, "speed_class": speed_class}, false)
 		_set_menu(true, "home")
-		if args["menu"] in ["single", "options", "pause", "setup", "devices", "signin"]:
+		if args["menu"] in ["single", "multi", "options", "pause", "setup", "devices", "signin"]:
 			menu.go(args["menu"])
 		elif args["menu"] == "wizard" and not Input.get_connected_joypads().is_empty():
 			menu._start_setup(Input.get_connected_joypads()[0])
@@ -210,6 +221,31 @@ func _take_screenshot(file: String, drive_seconds: float) -> void:
 
 func _exit_tree() -> void:
 	_join_field_thread()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_quit()
+
+
+## Leaves any room first: an open WebRTC link keeps the process from exiting,
+## and the room (or our place in it) is removed from Firestore.
+func _quit() -> void:
+	if online != null:
+		var leaving := online
+		online = null
+		for link in leaving.connection.links.values():
+			link.close()
+		leaving.connection.links.clear()
+		var done := [false]
+		var finish := func() -> void:
+			await leaving.leave()
+			done[0] = true
+		finish.call()
+		var t := Time.get_ticks_msec()
+		while not done[0] and Time.get_ticks_msec() - t < 2500:
+			await get_tree().process_frame
+	get_tree().quit()
 
 
 func _args() -> Dictionary:
@@ -436,7 +472,7 @@ func _restart_in_vr() -> void:
 	if pid <= 0:
 		_toast("Couldn't restart: quit and start again with the headset connected")
 		return
-	get_tree().quit()
+	_quit()
 
 
 func _restart_args() -> PackedStringArray:
@@ -589,6 +625,7 @@ func _menu_state() -> Dictionary:
 		"setup": setup,
 		"prefs": settings.single,
 		"session_text": _session_text(),
+		"online": online != null,
 	}
 
 
@@ -643,6 +680,9 @@ func _on_menu_action(what: String, arg) -> void:
 			if not session.is_empty():
 				_start_session(session)
 		"main_menu":
+			if online != null:
+				await _leave_room()
+				return
 			session_mode = "none"
 			_reset_car()
 			_set_menu(true, "home")
@@ -697,7 +737,24 @@ func _on_menu_action(what: String, arg) -> void:
 			_recentre()
 			_set_menu(true)
 		"quit":
-			get_tree().quit()
+			_quit()
+		"online_host":
+			_host_room(arg)
+		"online_join":
+			_join_room(str(arg))
+		"online_leave":
+			_leave_room()
+		"online_start_race":
+			if online != null:
+				online.start_race()
+		"online_laps":
+			if online != null:
+				online.set_laps(int(arg))
+		"online_lobby":
+			if online != null:
+				online.back_to_lobby()
+		"online_drive":
+			_set_menu(false)
 
 
 ## VR: a laser from the controller; where it meets the panel becomes the mouse,
@@ -772,6 +829,7 @@ func _open_track_file(path: String, index := 0) -> void:
 
 func _build_world(track: Dictionary) -> void:
 	current_track = track
+	remotes.clear() # their cars go with the old world
 	_join_field_thread()
 	if world != null:
 		world.queue_free()
@@ -891,7 +949,19 @@ func _reset_car() -> void:
 	cam_initialised = false
 
 
+## R / reset button: in a race it puts the car back where it is (a marshal), not on the grid.
+func _reset_pressed() -> void:
+	if race.active:
+		if RoomConnection.now_ms() >= race.start_at:
+			_marshal()
+		return
+	_reset_car()
+	_toast("Reset")
+
+
 func _marshal() -> void:
+	if race.active and RoomConnection.now_ms() < race.start_at:
+		return
 	_join_field_thread() # the distance field must be finished
 	var travel = null
 	for p in trail:
@@ -926,13 +996,17 @@ func _process(delta: float) -> void:
 
 	car.impact = 0.0
 	_update_session(dt)
+	if _update_race():
+		input = [0.0, 1.0, input[2]] # held on the grid until the lights go out
+	_update_remotes()
 	# The driving HUD only while driving (not behind the main menu).
 	var driving := session_mode != "none"
 	hud.visible = driving
 	help_label.visible = driving and help_shown
 	vr_hud.visible = driving
 	# The car waits while the menu is open, and on the grid until "GO".
-	var held := menu_open or session_state == "countdown" or session_mode == "none"
+	# Online the race goes on while the menu is open (the car just coasts).
+	var held := (menu_open and online == null) or session_state == "countdown" or session_mode == "none"
 	accumulator = 0.0 if held else accumulator + dt
 	if menu_open and in_vr:
 		_update_vr_pointer()
@@ -948,6 +1022,10 @@ func _process(delta: float) -> void:
 		trail.append([sim_time, car.x, car.y])
 	while not trail.is_empty() and sim_time - trail[0][0] > 2.0:
 		trail.pop_front()
+	if online != null:
+		online.update({"x": car.x, "y": car.y, "heading": car.heading, "vx": car.vx, "vy": car.vy,
+			"yawRate": car.yawRate, "steer": car.steer, "wheelSpin": car.wheelSpin},
+			{"laps": laps if race.active else 0, "lastCross": race.last_cross if race.active else -1.0})
 
 	# Where the car is drawn: between the last two physics steps, matching the
 	# moment the frame is shown.
@@ -1023,8 +1101,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		match event.physical_keycode:
 			KEY_R:
 				if session_mode != "none" and not menu_open:
-					_reset_car()
-					_toast("Reset")
+					_reset_pressed()
 			KEY_C:
 				if session_mode != "none" and not menu_open:
 					_cycle_camera()
@@ -1148,7 +1225,7 @@ func _read_input(dt: float) -> Array:
 			throttle = maxf(throttle, bound.throttle)
 			brake = maxf(brake, bound.brake)
 			if _edge("pad%d-reset" % id, bound.reset):
-				_reset_car()
+				_reset_pressed()
 				_toast("Reset")
 			if _edge("pad%d-camera" % id, bound.camera):
 				_cycle_camera()
@@ -1167,7 +1244,7 @@ func _read_input(dt: float) -> Array:
 		throttle = maxf(throttle, maxf(rt, maxf(0.0, -right_y)))
 		brake = maxf(brake, maxf(lt, maxf(0.0, right_y)))
 		if _edge("pad%d-reset" % id, Input.is_joy_button_pressed(id, JOY_BUTTON_B)):
-			_reset_car()
+			_reset_pressed()
 			_toast("Reset")
 		if _edge("pad%d-camera" % id, Input.is_joy_button_pressed(id, JOY_BUTTON_Y)):
 			_cycle_camera()
@@ -1181,8 +1258,7 @@ func _read_input(dt: float) -> Array:
 				continue
 			var hand := "left" if c == left_ctrl else "right"
 			if _edge(hand + "-a", c.is_button_pressed(&"ax_button")):
-				_reset_car()
-				_toast("Reset")
+				_reset_pressed()
 			if hand == "right" and _edge("right-b", c.is_button_pressed(&"by_button")):
 				_cycle_camera()
 			var trigger := c.get_float(&"trigger")
@@ -1335,7 +1411,18 @@ func _update_laps() -> void:
 					var is_best: bool = best_lap == null or time < best_lap
 					if is_best:
 						best_lap = time
-					_toast(("Best lap " if is_best else "Lap ") + _format_time(time))
+					if race.active and not race.finished:
+						race.last_cross = (RoomConnection.now_ms() - race.start_at) / 1000.0
+						if laps >= race.laps:
+							race.finished = true
+							online.finish(race.last_cross)
+							_beep(1320.0, 0.8)
+							_toast("Finished! " + _format_time(race.last_cross))
+						else:
+							var left: int = race.laps - laps
+							_toast(("Last lap" if left == 1 else "%d to go" % left) + " · " + _format_time(time))
+					else:
+						_toast(("Best lap " if is_best else "Lap ") + _format_time(time))
 				else:
 					_toast("Lap not counted")
 				lap_start = sim_time
@@ -1445,6 +1532,25 @@ func _line_crossed() -> void:
 
 func _session_text() -> String:
 	match session_mode:
+		"online":
+			if online == null:
+				return ""
+			var now := RoomConnection.now_ms()
+			if race.active:
+				if now < race.start_at:
+					return "Race starts in %d" % ceili((race.start_at - now) / 1000.0)
+				var position := 0
+				for i in online.standings.size():
+					if online.standings[i].self:
+						position = i + 1
+				var count: int = maxi(1, online.standings.size())
+				if race.finished:
+					return "Finished P%d of %d" % [position, count]
+				return "P%d of %d · Lap %d/%d" % [position, count, mini(laps + 1, race.laps), race.laps]
+			match online.phase:
+				"results":
+					return "Room %s · results" % online.connection.code
+			return "Room %s · lobby (free practice)" % online.connection.code
 		"open":
 			return "Open practice" if session_state != "countdown" else "Get ready…"
 		"timed":
@@ -1479,3 +1585,237 @@ func _beep(freq: float, length: float) -> void:
 	wav.data = data
 	beeper.stream = wav
 	beeper.play()
+
+
+# --- Online rooms --------------------------------------------------------------------
+
+## The name other drivers see (as the website: username, else the email's first part).
+func _driver_name() -> String:
+	var n: String = client.username if client.username != "" else client.email.get_slice("@", 0)
+	return (n if n != "" else "Driver").substr(0, 24)
+
+
+## The website's RoomTrack: the track as a room carries it.
+static func _room_track(t: Dictionary) -> Dictionary:
+	var pieces: Array = []
+	for p in t.pieces:
+		pieces.append({"type": p.type, "length": float(p.length), "x": float(p.x), "y": float(p.y), "rotation": float(p.rotation)})
+	var arrow = t.directionArrow
+	return {
+		"name": str(t.name).strip_edges() if str(t.name).strip_edges() != "" else "RC track",
+		"trackLength": float(t.trackLength),
+		"trackWidth": float(t.trackWidth),
+		"rostrum": t.rostrum,
+		"directionArrow": {"x": float(arrow.x), "y": float(arrow.y), "rotation": float(arrow.rotation)} if arrow is Dictionary else null,
+		"pieces": pieces,
+	}
+
+
+## cfg: the single player page's {track, speed_class, ...} (picked to host on).
+func _host_room(cfg: Dictionary) -> void:
+	if online_busy or online != null:
+		return
+	online_busy = true
+	menu.back() # from the track list to the multiplayer page
+	menu.set_online_busy(true)
+	var conn := RoomConnection.new()
+	add_child(conn)
+	var my_name := _driver_name()
+	var err: String = await conn.host(client, my_name, _room_track(cfg.track))
+	online_busy = false
+	if err != "":
+		conn.queue_free()
+		menu.set_online_busy(false, err)
+		return
+	speed_class = cfg.speed_class
+	_enter_room(conn, my_name, cfg.track)
+
+
+func _join_room(raw: String) -> void:
+	if online_busy or online != null:
+		return
+	var room_code := RoomConnection.normalise_code(raw)
+	if room_code == "":
+		menu.set_online_busy(false, "Room codes are 6 letters and numbers.")
+		return
+	online_busy = true
+	menu.set_online_busy(true)
+	var conn := RoomConnection.new()
+	add_child(conn)
+	var my_name := _driver_name()
+	var err: String = await conn.join(client, room_code, my_name)
+	online_busy = false
+	var track = TrackLoader.normalise(conn.room_info.get("track", {})) if err == "" else null
+	if err == "" and track == null:
+		err = "That room's track couldn't be read."
+	if err != "":
+		await conn.leave()
+		conn.queue_free()
+		menu.set_online_busy(false, err)
+		return
+	_enter_room(conn, my_name, track)
+
+
+## In the room: drive its track freely until the host starts a race.
+func _enter_room(conn: RoomConnection, my_name: String, track: Dictionary) -> void:
+	online = OnlineRace.new()
+	add_child(online)
+	online.setup(conn, client.uid, my_name, _room_track(track))
+	online.race_start.connect(_on_race_start)
+	online.lobby.connect(func() -> void: race.active = false)
+	online.changed.connect(_on_online_changed)
+	_last_phase = online.phase
+	menu.set_online_busy(false)
+	menu.set_online(online)
+	session = {"track": track, "mode": "online", "minutes": 0, "speed_class": speed_class}
+	session_mode = "online"
+	session_state = "running"
+	if track != current_track:
+		_build_world(track)
+	_reset_car()
+	laps = 0
+	last_lap = null
+	best_lap = null
+
+
+func _leave_room() -> void:
+	if online == null:
+		return
+	var leaving := online
+	online = null
+	race.active = false
+	for id in remotes.keys():
+		_free_remote(id)
+	if colliders != null:
+		colliders.set_dynamic(PackedFloat64Array())
+	menu.set_online(null)
+	session_mode = "none"
+	_reset_car()
+	_set_menu(true, "home")
+	menu.go("multi")
+	await leaving.leave()
+	leaving.connection.queue_free()
+	leaving.queue_free()
+
+
+func _on_race_start(slot: int, start_at_local: float, race_laps: int) -> void:
+	var pose := _grid_pose(slot)
+	car = CarPhysics.create_state(pose.x, pose.y, pose.heading)
+	prev_x = car.x
+	prev_y = car.y
+	prev_heading = car.heading
+	trail.clear()
+	laps = 0
+	lap_start = null
+	lap_valid = true
+	last_lap = null
+	if built.has_start_line:
+		previous_side = _line_side(car.x, car.y)
+	race = {"active": true, "start_at": start_at_local, "laps": race_laps, "last_cross": -1.0,
+		"finished": false, "go": false, "count": 0}
+	cam_initialised = false
+	_set_menu(false)
+
+
+func _on_online_changed() -> void:
+	if online == null:
+		return
+	if online.phase == "results" and _last_phase != "results":
+		_set_menu(true, "home")
+		menu.go("multi")
+	_last_phase = online.phase
+
+
+## Countdown beeps and GO; true while the car is held on the grid.
+func _update_race() -> bool:
+	if not race.active:
+		return false
+	if online == null or online.phase not in ["countdown", "racing"]:
+		race.active = false
+		return false
+	var now := RoomConnection.now_ms()
+	if now < race.start_at:
+		var secs := ceili((race.start_at - now) / 1000.0)
+		if secs <= 3 and secs != race.count:
+			race.count = secs
+			_beep(880.0, 0.15)
+			_toast(str(secs))
+		return true
+	if not race.go:
+		race.go = true
+		online.mark_racing()
+		_beep(1320.0, 0.5)
+		_toast("GO!")
+	return false
+
+
+## Grid slots behind the start line: two staggered columns (as the web sim).
+func _grid_pose(slot: int) -> Dictionary:
+	_join_field_thread()
+	var heading: float = built.start_heading
+	var dir := Vector2(cos(heading), sin(heading))
+	var normal := Vector2(-dir.y, dir.x)
+	var start := Vector2(built.start_x, built.start_y)
+	var side := -1.0 if slot % 2 == 0 else 1.0
+	var staggered := floorf(slot / 2.0) * 0.6 + (slot % 2) * 0.3
+	for lateral in [0.2, 0.12]:
+		var p: Vector2 = start - dir * staggered + normal * side * lateral
+		if field.at(p.x, p.y) > 0.13:
+			return {"x": p.x, "y": p.y, "heading": heading}
+	# A narrow lane: single file.
+	var q := start - dir * (slot * 0.55)
+	if field.at(q.x, q.y) > 0.11:
+		return {"x": q.x, "y": q.y, "heading": heading}
+	return field.marshal_pose(q.x, q.y, heading, [dir.x, dir.y])
+
+
+## Other drivers' cars: drawn where their packets say, and solid to ours.
+func _update_remotes() -> void:
+	var dyn := PackedFloat64Array()
+	var now := RoomConnection.now_ms()
+	if online != null and world != null:
+		for other in online.remote_cars():
+			var r = remotes.get(other.id)
+			if r == null:
+				var visual := CarVisual.new()
+				visual.livery = other.livery
+				world.add_child(visual)
+				var tag := Label3D.new()
+				tag.text = other.name
+				tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				tag.font_size = 40
+				tag.outline_size = 10
+				tag.pixel_size = 0.0022
+				tag.position = Vector3(0, 0.3, 0)
+				tag.fixed_size = false
+				visual.add_child(tag)
+				r = {"visual": visual, "tag": tag, "seen": now, "livery": other.livery}
+				remotes[other.id] = r
+			if r.livery != other.livery:
+				r.visual.set_livery(other.livery)
+				r.livery = other.livery
+			r.seen = now
+			var p: Dictionary = other.pose
+			r.visual.visible = true
+			r.visual.position = Vector3(p.x, 0, p.y)
+			r.visual.rotation = Vector3(0, -p.heading, 0)
+			r.visual.pose_wheels(p.steer, p.wheelSpin)
+			var c := cos(float(p.heading))
+			var sn := sin(float(p.heading))
+			for lx: float in CarPhysics.HIT_CIRCLES:
+				dyn.append_array([p.x + c * lx, p.y + sn * lx, CarPhysics.HIT_RADIUS * 0.9])
+	for id in remotes.keys():
+		var r: Dictionary = remotes[id]
+		if r.seen != now:
+			r.visual.visible = false
+		if now - float(r.seen) > 10000.0:
+			_free_remote(id)
+	if colliders != null:
+		colliders.set_dynamic(dyn)
+
+
+func _free_remote(id: String) -> void:
+	var r = remotes.get(id)
+	remotes.erase(id)
+	if r != null and is_instance_valid(r.visual):
+		r.visual.queue_free()

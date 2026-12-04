@@ -1,0 +1,15 @@
+; Official Godot WebRTC plugin (godotengine/webrtc-native 1.2.2-stable),
+; trimmed to Windows (desktop) and Android arm64 (Quest standalone).
+[configuration]
+
+entry_symbol = "webrtc_extension_init"
+compatibility_minimum = 4.3
+
+exclude_tags = ["web", "no-webrtc"]
+
+[libraries]
+
+windows.debug.x86_64 = "lib/libwebrtc_native.windows.template_debug.x86_64.dll"
+windows.release.x86_64 = "lib/libwebrtc_native.windows.template_release.x86_64.dll"
+android.debug.arm64 = "lib/libwebrtc_native.android.template_debug.arm64.so"
+android.release.arm64 = "lib/libwebrtc_native.android.template_release.arm64.so"

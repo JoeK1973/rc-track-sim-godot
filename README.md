@@ -39,8 +39,8 @@ saves a frame and quits (also starts practice);
 
 ## Game flow
 
-- **Main menu**: Single player, Multiplayer and Track designer (both coming
-  later), Options, Quit, and your rc-track-sim account (Sign in / Sign out).
+- **Main menu**: Single player, Multiplayer, Track designer (coming later),
+  Options, Quit, and your rc-track-sim account (Sign in / Sign out).
 - **Single player**: pick a track from **This computer** (the open track
   file; *Open track file…* loads another), **My tracks** or **Public tracks**
   (your website account's tracks and everyone's public ones, searchable by
@@ -60,6 +60,61 @@ saves a frame and quits (also starts practice);
   volume, controls (controller setup).
 
 Your choices (track source, session type, minutes, class) are remembered.
+
+## Multiplayer (online rooms, shared with the website)
+
+Private rooms work between the Godot game and the website
+(rc-track-sim.vercel.app), in any mix: a desktop or VR player can host and
+website players join, or the other way round. Every driver signs in with
+their own rc-track-sim account.
+
+- **Host a room…** opens the track list (as Single player): pick the track
+  and class, then **Host room**. You get a 6-character room code and the
+  website invite link (**Copy invite link**). Until the race starts everyone
+  drives the track freely.
+- **Join**: type a room code. The room's track comes with it.
+- **Lobby**: drivers and how their connections are getting on; the host sets
+  the laps (3–20) and presses **Start race**. Everyone is put on a staggered
+  grid behind the line, held there through a 4-second countdown, then races
+  the laps. The HUD shows your position and lap (**P2 of 4 · Lap 3/5**).
+  The results open when everyone has finished, or 45 s after the winner;
+  the host can then go **Back to lobby**.
+- Other drivers' cars appear in their website livery with name tags, and are
+  solid: you can bump into them. In a race, reset puts you back where you are
+  (a marshal) rather than on the grid. The race carries on while the menu is
+  open (your car just coasts).
+- **Leave room** (on the room page, or the pause menu) closes it; a host
+  leaving ends the room for everyone, as on the website.
+
+How it works (a port of the website's `lib/online/room.ts` and
+`components/drive/onlineRace.ts`, same messages and packets):
+`scripts/online/room_connection.gd` uses Firestore (`rooms/{code}` and
+`rooms/{code}/peers/{uid}`, the website's rules) to swap WebRTC offers and
+answers, polling instead of the website's live listener; then
+`scripts/online/rtc_link.gd` keeps a direct link to each player (the host
+relays everyone's car state, 30 packets a second, drawn 100 ms behind with
+interpolation). Relay (TURN) credentials come from the website's `/api/turn`
+when it has a relay set up, for networks that block direct links.
+
+WebRTC on the desktop needs Godot's official plugin
+(`addons/webrtc_native`, godotengine/webrtc-native 1.2.2, trimmed to Windows
+x86_64 and Android arm64). An open link stops the process exiting, so
+quitting leaves the room first.
+
+The plugin reaches the relay over UDP only, so the game skips the relay's TCP
+and TLS addresses. Opera and Opera GX with WebRTC set to "Disable non-proxied
+UDP" (a relay-only browser) can't connect to the game, though the relay
+should let them; the room page then suggests "Use default public interface
+only", which works.
+
+Checks: `tools/rtc_loopback_test.gd` (two links in one process),
+`tools/rtc_browser_test.gd` with `tools/rtc_browser/` (Godot against a real browser running the
+website's connection code, both as host and guest: channels open, control
+messages and state packets arrive intact both ways),
+`tools/room_firestore_test.gd` (with your saved sign-in: creates a room,
+reads it back, lists peers, refuses joining your own room, deletes it on
+leaving) and `tools/remote_car_shot.gd` (renders other cars and the room
+page from a faked room).
 
 ## Account and website tracks
 
@@ -225,7 +280,9 @@ it has been seen at rest. Cameras: rostrum, chase, onboard, top (top is desktop 
 | `SetupSheet.tsx` | `scripts/setup_sheet.gd` | Setup sheet page in the menu: steppers, baseline highlight, last-change effect, handling help, named setups. Export/import of setup files is not ported yet. |
 | `laneLine.ts` | `scripts/lane_line.gd` | Same 5 cm distance field and marshal pose; built on a background thread with per-block pruning. |
 | `hallScene.ts` | `scripts/hall_builder.gd` | Hall, floor, walls, windows, lights, backboards, carpet + seams, edging boards, taped beams (same rounded cross-section), woggles, screws, markers, start line, chevron, rostrum and pits from `props.glb`. |
-| `carModel.ts` (Blender parts) | `scripts/car_visual.gd` | `car_body.glb` + livery atlas, chassis/wing/wheels from `car.glb`, Ackermann wheel posing, contact shadow. |
+| `carModel.ts` (Blender parts) | `scripts/car_visual.gd` | `car_body.glb` + livery atlas (all five liveries), chassis/wing/wheels from `car.glb`, Ackermann wheel posing, contact shadow. |
+| `lib/online/room.ts` | `scripts/online/room_connection.gd`, `scripts/online/rtc_link.gd` | Same Firestore layout and WebRTC channels; Firestore polled rather than listened to. |
+| `onlineRace.ts`, `OnlinePanel.tsx` | `scripts/online/online_race.gd`, `scripts/multiplayer_page.gd` | Same messages, packets, clock sync, grid, standings and results. |
 | `controllerConfig.ts`, `ControllerSetup.tsx` | `scripts/controller_config.gd`, `scripts/menu.gd` | Same channel model, calibration and detectors; setup wizard in the menu, plus a wake step for devices that only report on movement. |
 | `createCarAudio()` in `TrackDriveSim.tsx` | `scripts/car_audio.gd` | Rewritten rather than ported (the web sound was thin): a synthesised model of a 1/10 electric car (see Sound below). |
 | `TrackDriveSim.tsx` (loop) | `scripts/main.gd` | Fixed 500 Hz step with render interpolation, keyboard/gamepad/VR input, cameras incl. VR rig scaling for chase/onboard, eye-height clamp on the rostrum (1.5–2.0 m above the deck), lap timing and lap-cut rule. |
@@ -247,8 +304,10 @@ step count per frame is exactly the web sim's at any headset refresh rate.
   brickwork breaks up, especially in the headset.
 - **Body roll** visual is applied about the car's own long axis (the web sim
   rotates about the world X axis, which only looks right when heading along X).
-- **Livery**: only "Blue blaze", baked to PNG from the web code
-  (`tools/bake_livery/`). No livery picker.
+- **Livery**: the five website liveries are baked to PNG from the web code
+  (`tools/bake_livery/`). Your own car is always "Blue blaze" (no livery
+  picker yet); other drivers' cars show theirs.
+- **Online**: other drivers' cars make no sound.
 - **Procedural extras simplified**: banner uses a text label, exit sign/backboard
   are plain coloured boxes, no procedural canvas textures (the photo textures are used directly).
 - **LED timing board** (`timingBoard.ts` → `scripts/timing_board.gd`): same layout and placement, but
@@ -266,8 +325,7 @@ step count per frame is exactly the web sim's at any headset refresh rate.
   otherwise block the view from above the 7.5 m ceiling.
 - The four `*_diff.jpg` photo textures had their embedded ICC colour profile
   block stripped (Godot's JPEG loader rejects it); the pixels are unchanged.
-- Not ported yet: online rooms, remote cars, the race grid, setup sheet
-  export/import.
+- Not ported yet: setup sheet export/import, a livery picker.
 
 ## Rebaking the livery
 

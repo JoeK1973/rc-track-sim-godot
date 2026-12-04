@@ -11,8 +11,15 @@ const Assets = preload("res://scripts/assets.gd")
 const CarPhysics = preload("res://scripts/car_physics.gd")
 
 const WHEEL_TRACK := 0.082
-const LIVERY_BASE := Color("#1f56d1") # "Blue blaze"
+## Base colours of the website's liveries (carModel.ts LIVERIES), used when a
+## livery's baked texture is missing.
+const LIVERY_BASES := {"blaze": Color("#1f56d1"), "venom": Color("#2bd13e"), "silver": Color("#c3c8ce"),
+	"scarlet": Color("#d91f26"), "sunburst": Color("#ffcc12")}
 
+## Set before adding to the scene, or later with set_livery().
+var livery := "blaze"
+var _body_material: StandardMaterial3D
+var _body_atlas := true # the converted body (atlas) rather than the Blender one
 var front_pivots: Array[Node3D] = []
 var spinners: Array[Node3D] = []
 
@@ -50,23 +57,17 @@ func _ready() -> void:
 	if converted != null:
 		body = converted.find_child("Body", true, false) as Node3D
 		if body != null:
-			var atlas := Assets.texture("res://assets/textures/livery/body_atlas_blaze.png")
 			var m := paint.duplicate() as StandardMaterial3D
-			if atlas != null:
-				m.albedo_texture = atlas
-			else:
-				m.albedo_color = LIVERY_BASE
+			_body_material = m
 			_set_all(body, m)
 	if body == null:
 		body = car.find_child("Body", true, false) as Node3D
-		var livery := Assets.texture("res://assets/textures/livery/body_livery_blaze.png")
 		var m := paint.duplicate() as StandardMaterial3D
 		m.cull_mode = BaseMaterial3D.CULL_BACK
-		if livery != null:
-			m.albedo_texture = livery
-		else:
-			m.albedo_color = LIVERY_BASE
+		_body_material = m
+		_body_atlas = false
 		_set_all(body, m)
+	set_livery(livery)
 	_adopt(body)
 
 	for part_name in ["Chassis", "Wing"]:
@@ -180,6 +181,19 @@ func _add_contact_shadow() -> void:
 
 ## Positive Ackermann: the inside wheel turns more than the outside one (25°
 ## and 18° at full lock). front_pivots[0] is the right wheel, [1] the left.
+## One of the website's liveries: blaze, venom, silver, scarlet, sunburst.
+func set_livery(id: String) -> void:
+	livery = id if LIVERY_BASES.has(id) else "blaze"
+	if _body_material == null:
+		return
+	var file := ("body_atlas_%s.png" if _body_atlas else "body_livery_%s.png") % livery
+	var tex := Assets.texture("res://assets/textures/livery/" + file)
+	_body_material.albedo_texture = tex
+	_body_material.albedo_color = Color.WHITE if tex != null else LIVERY_BASES[livery]
+	_body_material.metallic = 0.55 if livery == "silver" else 0.05
+	_body_material.roughness = 0.38 if livery == "silver" else 0.32
+
+
 func pose_wheels(steer: float, wheel_spin: float) -> void:
 	if front_pivots.size() < 2:
 		return

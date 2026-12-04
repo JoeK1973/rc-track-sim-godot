@@ -340,6 +340,103 @@ func _get_document(path: String):
 	return TrackLoader._from_firestore({"mapValue": {"fields": r.data.fields}})
 
 
+# --- Firestore documents (online rooms) ------------------------------------------------
+# Values: String, bool, int/float, null, Dictionary, Array, and {"__timestamp": unix_ms}.
+# Results: {code, data} with data the plain document (timestamps as RFC 3339 strings).
+
+func _doc_url(path: String) -> String:
+	return "https://firestore.googleapis.com/v1/projects/%s/databases/(default)/documents/%s" % [project_id, path]
+
+
+func firestore_get(path: String) -> Dictionary:
+	var token := await _token()
+	if token == "":
+		return {"code": 401, "data": null}
+	var r := await _request(_doc_url(path), HTTPClient.METHOD_GET, null, "", token)
+	if r.code == 200 and r.data is Dictionary:
+		return {"code": 200, "data": TrackLoader._from_firestore({"mapValue": {"fields": r.data.get("fields", {})}})}
+	return {"code": r.code, "data": null}
+
+
+## Writes the whole document, or only `mask` fields when given.
+func firestore_write(path: String, fields: Dictionary, mask: Array = []) -> int:
+	var token := await _token()
+	if token == "":
+		return 401
+	var url := _doc_url(path)
+	if not mask.is_empty():
+		url += "?" + "&".join(mask.map(func(f: String) -> String: return "updateMask.fieldPaths=" + f.uri_encode()))
+	var body := {"fields": to_firestore(fields).mapValue.fields}
+	var r := await _request(url, HTTPClient.METHOD_PATCH, body, "application/json", token)
+	return r.code
+
+
+func firestore_delete(path: String) -> int:
+	var token := await _token()
+	if token == "":
+		return 401
+	var r := await _request(_doc_url(path), HTTPClient.METHOD_DELETE, null, "", token)
+	return r.code
+
+
+## [{id, data}] for every document in a collection (first 300).
+func firestore_list(path: String) -> Dictionary:
+	var token := await _token()
+	if token == "":
+		return {"code": 401, "docs": []}
+	var r := await _request(_doc_url(path) + "?pageSize=300", HTTPClient.METHOD_GET, null, "", token)
+	var docs: Array = []
+	if r.code == 200 and r.data is Dictionary:
+		for d in r.data.get("documents", []):
+			docs.append({"id": str(d.name).get_file(),
+				"data": TrackLoader._from_firestore({"mapValue": {"fields": d.get("fields", {})}})})
+	return {"code": r.code, "docs": docs}
+
+
+static func to_firestore(v) -> Dictionary:
+	if v == null:
+		return {"nullValue": null}
+	if v is bool:
+		return {"booleanValue": v}
+	if v is int:
+		return {"integerValue": str(v)}
+	if v is float:
+		return {"doubleValue": v}
+	if v is String or v is StringName:
+		return {"stringValue": str(v)}
+	if v is Array:
+		return {"arrayValue": {"values": v.map(func(x) -> Dictionary: return to_firestore(x))}}
+	if v is Dictionary:
+		if v.has("__timestamp"):
+			var ms := int(v.__timestamp)
+			var text := Time.get_datetime_string_from_unix_time(ms / 1000, false) + ".%03dZ" % (ms % 1000)
+			return {"timestampValue": text}
+		var fields := {}
+		for k in v:
+			fields[str(k)] = to_firestore(v[k])
+		return {"mapValue": {"fields": fields}}
+	return {"stringValue": str(v)}
+
+
+## RFC 3339 (as Firestore returns timestamps) to unix milliseconds; 0 if not a time.
+static func timestamp_ms(value) -> int:
+	if not (value is String) or value == "":
+		return 0
+	var s: String = value
+	var frac := 0.0
+	var dot := s.find(".")
+	var base := s.substr(0, 19)
+	if dot >= 0:
+		var digits := ""
+		for ch in s.substr(dot + 1):
+			if ch >= "0" and ch <= "9":
+				digits += ch
+			else:
+				break
+		frac = ("0." + digits).to_float() if digits != "" else 0.0
+	return int(Time.get_unix_time_from_datetime_string(base)) * 1000 + int(frac * 1000.0)
+
+
 # --- HTTP -----------------------------------------------------------------------------
 
 ## {code: int (0 = no connection), data: parsed JSON or null}

@@ -1,0 +1,56 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>rtc test</title></head><body><pre id="log"></pre>
+<script>
+// Browser side, written like the website's lib/online/room.ts.
+const log = (m) => (document.getElementById("log").textContent += m + "\n");
+const role = new URLSearchParams(location.search).get("role") || "guest";
+const result = { open: false, gotState: null, gotCtl: [] };
+window.result = result;
+function gathered(pc, ms = 4000) {
+  if (pc.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise((res) => { const t = setTimeout(res, ms); pc.addEventListener("icegatheringstatechange", () => { if (pc.iceGatheringState === "complete") { clearTimeout(t); res(); } }); });
+}
+async function waitBox(name) { for (;;) { const r = await fetch("/box/" + name); const t = await r.text(); if (t) return t; await new Promise((r) => setTimeout(r, 300)); } }
+const kinds = (sdp) => [...new Set([...sdp.matchAll(/a=candidate:\S+ \d+ \S+ \d+ \S+ \d+ typ (\w+)/g)].map((m) => m[1]))].join("+");
+const ch = {};
+function attach(c) {
+  c.binaryType = "arraybuffer"; ch[c.label] = c;
+  c.onopen = () => { if (ch.state?.readyState === "open" && ch.ctl?.readyState === "open") opened(); };
+  c.onmessage = (e) => {
+    if (c.label === "state") { const f = new Float32Array(e.data, 4, 11); result.gotState = { bytes: e.data.byteLength, idx: new Uint8Array(e.data)[0], livery: new Uint8Array(e.data)[1], x: f[0], laps: f[8], finish: f[10] }; }
+    else result.gotCtl.push(JSON.parse(String(e.data)));
+  };
+}
+function opened() {
+  result.open = true; log("open");
+  ch.ctl.send(JSON.stringify({ t: "hello", name: "Browser", livery: "venom" }));
+  ch.ctl.send(JSON.stringify({ t: "ping", t0: performance.now() }));
+  const buf = new ArrayBuffer(4 + 44); const h = new Uint8Array(buf, 0, 4); h[0] = 1; h[1] = 1;
+  new Float32Array(buf, 4, 11).set([1.5, 2.5, 0.3, 4, 0, 0.1, 0.05, 12, 2, 33.5, -1]);
+  const timer = setInterval(() => { if (ch.state.readyState === "open") ch.state.send(buf); else clearInterval(timer); }, 33);
+}
+(async () => {
+  // ?relay=1: use the servers posted to /box/ice and only relay routes (like a guest on a strict network).
+  // ?turn=1: the same servers, all routes (like the website; pair with a browser policy flag).
+  const relayOnly = new URLSearchParams(location.search).get("relay") === "1";
+  const useTurn = relayOnly || new URLSearchParams(location.search).get("turn") === "1";
+  const ice = useTurn ? JSON.parse(await waitBox("ice")) : [{ urls: ["stun:stun.l.google.com:19302"] }];
+  const pc = new RTCPeerConnection({ iceServers: ice, iceTransportPolicy: relayOnly ? "relay" : "all" });
+  pc.onconnectionstatechange = () => log("pc " + pc.connectionState);
+  if (role === "guest") {
+    attach(pc.createDataChannel("state", { ordered: false, maxRetransmits: 0 }));
+    attach(pc.createDataChannel("ctl", { ordered: true }));
+    await pc.setLocalDescription(await pc.createOffer()); await gathered(pc);
+    log("offer " + kinds(pc.localDescription.sdp));
+    await fetch("/box/offer", { method: "POST", body: pc.localDescription.sdp });
+    const answer = await waitBox("answer"); log("answer " + kinds(answer));
+    await pc.setRemoteDescription({ type: "answer", sdp: answer });
+  } else {
+    pc.ondatachannel = (e) => attach(e.channel);
+    const offer = await waitBox("offer"); log("offer " + kinds(offer));
+    await pc.setRemoteDescription({ type: "offer", sdp: offer });
+    await pc.setLocalDescription(await pc.createAnswer()); await gathered(pc);
+    log("answer " + kinds(pc.localDescription.sdp));
+    await fetch("/box/answer", { method: "POST", body: pc.localDescription.sdp });
+  }
+})().catch((e) => log("ERR " + e));
+</script></body></html>

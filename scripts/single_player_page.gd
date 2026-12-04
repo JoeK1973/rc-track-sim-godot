@@ -5,8 +5,9 @@ extends VBoxContainer
 
 const CarPhysics = preload("res://scripts/car_physics.gd")
 
-## "start" ({track, mode, minutes, speed_class}), "prefs" (the choices, to
-## remember), "open_file", "sign_in", "setup", "back".
+## "start" ({track, mode, minutes, speed_class}), "host" (the same, to host an
+## online room), "prefs" (the choices, to remember), "open_file", "sign_in",
+## "setup", "back".
 signal request(what: String, arg)
 
 const SOURCES := {"local": "This computer", "mine": "My tracks", "public": "Public tracks"}
@@ -16,6 +17,8 @@ const MINUTES := [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20, 30]
 var client # FirebaseClient
 var local_tracks: Array = []
 var prefs := {"source": "local", "mode": "open", "minutes": 5, "speed_class": "club"}
+## Picking the track for an online room: Start becomes "Host room".
+var host_mode := false
 
 var _online := {"mine": null, "public": null} # fetched lists (null = not yet)
 var _shown: Array = [] # tracks in the list, in order
@@ -33,14 +36,16 @@ var _refresh: Button
 var _minutes: Label
 var _minutes_row: HBoxContainer
 var _start: Button
+var _title: Label
+var _mode_row: HBoxContainer
 
 
 func _ready() -> void:
 	add_theme_constant_override("separation", 10)
 	var top := _row(self)
-	var title := _label("Single player", 32, Color.WHITE)
-	title.autowrap_mode = TextServer.AUTOWRAP_OFF
-	top.add_child(title)
+	_title = _label("Single player", 32, Color.WHITE)
+	_title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	top.add_child(_title)
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(spacer)
@@ -74,6 +79,7 @@ func _ready() -> void:
 	add_child(_status)
 
 	var mode := _row(self)
+	_mode_row = mode
 	mode.add_child(_caption("Session"))
 	for m in [["open", "Open practice"], ["timed", "Timed practice"]]:
 		var b := _button(m[1], func() -> void: _set_pref("mode", m[0]), mode)
@@ -149,6 +155,9 @@ func refresh() -> void:
 		_mode_buttons[key].set_pressed_no_signal(key == prefs.mode)
 	for key in _class_buttons:
 		_class_buttons[key].set_pressed_no_signal(key == prefs.speed_class)
+	_title.text = "Host a room: pick the track" if host_mode else "Single player"
+	_start.text = "Host room" if host_mode else "Start"
+	_mode_row.visible = not host_mode
 	_minutes.text = "%d min" % int(prefs.minutes)
 	_minutes_row.modulate.a = 1.0 if prefs.mode == "timed" else 0.35
 	var online: bool = prefs.source != "local"
@@ -259,4 +268,4 @@ func _start_pressed() -> void:
 	var t = _selected_track()
 	if t == null:
 		return
-	request.emit("start", {"track": t, "mode": prefs.mode, "minutes": int(prefs.minutes), "speed_class": prefs.speed_class})
+	request.emit("host" if host_mode else "start", {"track": t, "mode": prefs.mode, "minutes": int(prefs.minutes), "speed_class": prefs.speed_class})

@@ -20,6 +20,9 @@ var nx := 1
 var ny := 1
 var cells: Array = [] # Array[PackedInt32Array]
 var _all := PackedInt32Array()
+## Other drivers' cars (online): circles after the track's, tested everywhere.
+var _static_circles := PackedFloat64Array()
+var _dynamic := PackedInt32Array()
 
 
 func _init(segs: PackedFloat64Array, circs: PackedFloat64Array) -> void:
@@ -29,6 +32,8 @@ func _init(segs: PackedFloat64Array, circs: PackedFloat64Array) -> void:
 func set_colliders(segs: PackedFloat64Array, circs: PackedFloat64Array) -> void:
 	segments = segs
 	circles = circs
+	_static_circles = circs
+	_dynamic = PackedInt32Array()
 	seg_count = segs.size() / 5
 	var circle_count := circs.size() / 3
 	var min_x := INF
@@ -78,14 +83,27 @@ func set_colliders(segs: PackedFloat64Array, circs: PackedFloat64Array) -> void:
 				cells[j * nx + ii] = list
 
 
+## Moving circles [x, y, r, ...] (other cars), replacing the last set.
+func set_dynamic(dyn: PackedFloat64Array) -> void:
+	if dyn.is_empty() and _dynamic.is_empty():
+		return
+	circles = _static_circles + dyn
+	_dynamic = PackedInt32Array()
+	var first := seg_count + _static_circles.size() / 3
+	for i in dyn.size() / 3:
+		_dynamic.append(first + i)
+
+
 ## Colliders that can touch a car centred at (x, y), in order.
 func near(x: float, y: float) -> PackedInt32Array:
-	if cells.is_empty():
-		return _all
-	var i := int(floor((x - x0) / CELL))
-	var j := int(floor((y - y0) / CELL))
-	if i < 0 or j < 0 or i >= nx or j >= ny:
+	var list := _all
+	if not cells.is_empty():
+		var i := int(floor((x - x0) / CELL))
+		var j := int(floor((y - y0) / CELL))
 		# Outside every collider's inflated bounds: nothing can be touched,
 		# but fall back to everything to stay exact if something odd happens.
-		return _all
-	return cells[j * nx + i]
+		if i >= 0 and j >= 0 and i < nx and j < ny:
+			list = cells[j * nx + i]
+	if _dynamic.is_empty():
+		return list
+	return list + _dynamic

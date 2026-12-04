@@ -11,6 +11,15 @@ const SinglePlayerPage = preload("res://scripts/single_player_page.gd")
 const MultiplayerPage = preload("res://scripts/multiplayer_page.gd")
 const EventPage = preload("res://scripts/event_page.gd")
 const ResultsPage = preload("res://scripts/results_page.gd")
+const Assets = preload("res://scripts/assets.gd")
+
+## The look: dark panels, orange accents, Rajdhani (assets/fonts, OFL) for
+## buttons and titles.
+const ACCENT := Color(1.0, 0.54, 0.12)
+const LINE := Color(1, 1, 1, 0.08)
+const DIM := Color(0.62, 0.65, 0.7)
+static var FONT_SEMIBOLD: Font = load("res://assets/fonts/Rajdhani-SemiBold.ttf")
+static var FONT_BOLD: Font = load("res://assets/fonts/Rajdhani-Bold.ttf")
 
 ## Asks the main scene to do something: "resume", "reset", "marshal",
 ## "restart", "main_menu", "start" (session dict), "prefs" (single player
@@ -50,6 +59,10 @@ var _pause_main: Button
 var _pause_room: Button
 var _pause_designer: Button
 var _designer_button: Button
+var _designer_sub: Label
+var _account_dot: Panel
+var _panel_dark: StyleBox
+var _panel_clear: StyleBox
 var _account_label: Label
 var _account_button: Button
 var _email: LineEdit
@@ -101,9 +114,19 @@ func _ready() -> void:
 	custom_minimum_size = SIZE
 	size = SIZE
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.09, 0.1, 0.12, 1.0)
-	style.set_corner_radius_all(14)
+	style.bg_color = Color(0.075, 0.083, 0.1, 0.95)
+	style.set_corner_radius_all(16)
+	style.set_border_width_all(1)
+	style.border_color = LINE
+	style.shadow_color = Color(0, 0, 0, 0.6)
+	style.shadow_size = 30
+	style.shadow_offset = Vector2(0, 10)
 	style.set_content_margin_all(22)
+	_panel_dark = style
+	# The desktop main menu has no panel: it sits straight on the blurred hall.
+	var clear := StyleBoxEmpty.new()
+	clear.set_content_margin_all(22)
+	_panel_clear = clear
 	add_theme_stylebox_override("panel", style)
 	theme = _make_theme()
 	var stack := Control.new()
@@ -153,24 +176,53 @@ func _add_page(stack: Control, page_name: String, page: Control) -> void:
 func _make_theme() -> Theme:
 	var t := Theme.new()
 	t.default_font_size = 22
+	# Buttons: raised dark keys with a drop shadow; hover glows orange.
 	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color(0.2, 0.22, 0.26)
-	normal.set_corner_radius_all(8)
-	normal.set_content_margin_all(10)
+	normal.bg_color = Color(0.135, 0.15, 0.185)
+	normal.set_corner_radius_all(10)
+	normal.set_border_width_all(1)
+	normal.border_color = LINE
+	normal.shadow_color = Color(0, 0, 0, 0.45)
+	normal.shadow_size = 6
+	normal.shadow_offset = Vector2(0, 4)
+	normal.content_margin_left = 12
+	normal.content_margin_right = 12
+	normal.content_margin_top = 8
+	normal.content_margin_bottom = 8
 	var hover := normal.duplicate()
-	hover.bg_color = Color(0.28, 0.31, 0.37)
+	hover.bg_color = Color(0.19, 0.16, 0.14)
+	hover.border_color = Color(ACCENT, 0.85)
+	hover.shadow_color = Color(ACCENT, 0.22)
+	hover.shadow_size = 10
+	hover.shadow_offset = Vector2.ZERO
 	var pressed := normal.duplicate()
 	pressed.bg_color = Color(0.85, 0.45, 0.1)
-	var focus := normal.duplicate()
+	pressed.border_color = Color(1, 0.7, 0.4, 0.6)
+	var focus := StyleBoxFlat.new()
 	focus.draw_center = false
+	focus.set_corner_radius_all(10)
 	focus.border_color = Color(1, 0.7, 0.3)
 	focus.set_border_width_all(2)
+	var disabled := normal.duplicate()
+	disabled.bg_color = Color(0.1, 0.11, 0.13)
+	disabled.shadow_size = 0
 	t.set_stylebox("normal", "Button", normal)
 	t.set_stylebox("hover", "Button", hover)
 	t.set_stylebox("pressed", "Button", pressed)
 	t.set_stylebox("hover_pressed", "Button", pressed)
 	t.set_stylebox("focus", "Button", focus)
+	t.set_stylebox("disabled", "Button", disabled)
+	t.set_font("font", "Button", FONT_SEMIBOLD)
+	t.set_font_size("font_size", "Button", 23)
+	t.set_color("font_color", "Button", Color(0.93, 0.94, 0.96))
+	t.set_color("font_hover_color", "Button", Color.WHITE)
 	t.set_color("font_pressed_color", "Button", Color.WHITE)
+	t.set_color("font_disabled_color", "Button", Color(0.45, 0.47, 0.5))
+	t.set_color("icon_normal_color", "Button", DIM)
+	t.set_color("icon_hover_color", "Button", Color(1, 0.7, 0.3))
+	t.set_color("icon_focus_color", "Button", Color(1, 0.7, 0.3))
+	t.set_constant("icon_max_width", "Button", 24)
+	t.set_constant("h_separation", "Button", 12)
 	var fill := StyleBoxFlat.new()
 	fill.bg_color = Color(0.95, 0.55, 0.15)
 	fill.set_corner_radius_all(4)
@@ -196,6 +248,9 @@ func _make_theme() -> Theme:
 func _label(text: String, font_size := 22, color := Color(0.92, 0.92, 0.92)) -> Label:
 	var l := Label.new()
 	l.text = text
+	if font_size >= 28: # titles
+		l.add_theme_font_override("font", FONT_BOLD)
+		font_size += 4
 	l.add_theme_font_size_override("font_size", font_size)
 	l.add_theme_color_override("font_color", color)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -244,12 +299,22 @@ func _input(event: InputEvent) -> void:
 func _show_page(page_name: String) -> void:
 	for k in _pages:
 		_pages[k].visible = k == page_name
+	_update_panel_style()
 	_devices_key = ""
 	if page_name == "wizard" or page_name == "test":
 		# Controller buttons pressed during setup mustn't click a focused button.
 		get_viewport().gui_release_focus()
 	if page_name == "devices":
 		_refresh_devices()
+
+
+## The desktop main menu sits straight on the blurred hall; every other page
+## (and everything in VR, where the panel floats in the hall) is a dark panel.
+func _update_panel_style() -> void:
+	if _panel_dark == null:
+		return
+	var clear: bool = current_page() == "home" and not state.get("in_vr", false)
+	add_theme_stylebox_override("panel", _panel_clear if clear else _panel_dark)
 
 
 func current_page() -> String:
@@ -287,44 +352,215 @@ func _spacer(p: Control) -> void:
 	p.add_child(spacer)
 
 
-func _big_button(text: String, on_press: Callable, parent: Control) -> Button:
-	var b := _button(text, on_press, parent)
-	b.custom_minimum_size = Vector2(420, 64)
-	b.add_theme_font_size_override("font_size", 28)
-	return b
-
-
 # --- Main menu ---------------------------------------------------------------------
 
+## Logo, three picture tiles (single player, multiplayer, track designer),
+## then options, results and quit, and the account.
 func _build_home(p: VBoxContainer) -> void:
-	var title := _label("RC Track Sim", 52, Color.WHITE)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	p.add_child(title)
-	var sub := _label("1/10 electric touring car racing", 20, Color(0.7, 0.72, 0.76))
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	p.add_child(sub)
-	_spacer(p)
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 14)
-	col.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	p.add_child(col)
-	_big_button("Single player", func() -> void:
+	p.add_theme_constant_override("separation", 0)
+	var logo := TextureRect.new()
+	logo.texture = Assets.texture("res://assets/ui/logo.png")
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	logo.custom_minimum_size = Vector2(540, 200)
+	logo.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	p.add_child(logo)
+	_gap(p, 14)
+	var tiles := HBoxContainer.new()
+	tiles.add_theme_constant_override("separation", 19)
+	tiles.alignment = BoxContainer.ALIGNMENT_CENTER
+	p.add_child(tiles)
+	_tile(tiles, "Single player", "Open or timed practice", "steering-wheel", "tile_single", func() -> void:
 		_single.host_mode = false
 		_single.meeting = false
 		_single.refresh()
-		go("single"), col)
-	_big_button("Multiplayer", func() -> void: go("multi"), col)
-	_designer_button = _big_button("Track designer", func() -> void: action.emit("designer", null), col)
-	_big_button("Options", func() -> void: go("options"), col)
-	_big_button("Quit", func() -> void: action.emit("quit", null), col)
+		go("single"))
+	_tile(tiles, "Multiplayer", "Rooms and race meetings", "users", "tile_multi", func() -> void: go("multi"))
+	_designer_button = _tile(tiles, "Track designer", "Build your club's layout", "route", "tile_designer",
+		func() -> void: action.emit("designer", null))
+	_designer_sub = _designer_button.get_meta("sub")
+	_gap(p, 20)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 19)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	p.add_child(row)
+	for item in [["Options", "adjustments-horizontal", func() -> void: go("options")],
+			["Results", "trophy", func() -> void: _on_multi_request("results", null)],
+			["Quit", "power", func() -> void: action.emit("quit", null)]]:
+		var b := _button(item[0].to_upper(), item[2], row)
+		b.icon = Assets.texture("res://assets/ui/icons/%s.svg" % item[1])
+		b.custom_minimum_size = Vector2(246, 54)
+		b.add_theme_font_override("font", FONT_BOLD)
+		b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_spacer(p)
-	var acc := _row(p)
-	acc.alignment = BoxContainer.ALIGNMENT_CENTER
-	_account_label = _label("", 18, Color(0.7, 0.72, 0.76))
+	var chip := PanelContainer.new()
+	var cs := StyleBoxFlat.new()
+	cs.bg_color = Color(0.05, 0.057, 0.075, 0.82)
+	cs.set_corner_radius_all(24)
+	cs.set_border_width_all(1)
+	cs.border_color = LINE
+	cs.shadow_color = Color(0, 0, 0, 0.45)
+	cs.shadow_size = 8
+	cs.shadow_offset = Vector2(0, 4)
+	cs.content_margin_left = 18
+	cs.content_margin_right = 8
+	cs.content_margin_top = 4
+	cs.content_margin_bottom = 4
+	chip.add_theme_stylebox_override("panel", cs)
+	chip.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	p.add_child(chip)
+	var acc := _row(chip)
+	acc.add_theme_constant_override("separation", 10)
+	_account_dot = Panel.new()
+	_account_dot.custom_minimum_size = Vector2(10, 10)
+	_account_dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	acc.add_child(_account_dot)
+	_account_label = _label("", 18, DIM)
 	_account_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_account_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	acc.add_child(_account_label)
 	_account_button = _button("", _account_pressed, acc)
+	_account_button.flat = true
+	for st in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
+		var e := StyleBoxFlat.new()
+		e.bg_color = Color(1, 1, 1, 0.06) if st != "normal" else Color(0, 0, 0, 0)
+		e.set_corner_radius_all(18)
+		e.content_margin_left = 10
+		e.content_margin_right = 10
+		e.content_margin_top = 4
+		e.content_margin_bottom = 4
+		_account_button.add_theme_stylebox_override(st, e)
+	_account_button.add_theme_font_size_override("font_size", 20)
+	_account_button.add_theme_color_override("font_color", Color(1, 0.7, 0.35))
+	_account_button.add_theme_color_override("font_hover_color", Color(1, 0.8, 0.5))
+
+
+func _gap(p: Control, height: int) -> void:
+	var g := Control.new()
+	g.custom_minimum_size = Vector2(0, height)
+	p.add_child(g)
+
+
+## A picture tile: a button drawn as a rounded card with a shot from the game,
+## an icon badge and a caption; hover or focus lights its border orange.
+func _tile(parent: Control, title: String, sub: String, icon: String, art: String, on_press: Callable) -> Button:
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(246, 210)
+	b.focus_mode = Control.FOCUS_ALL
+	for st in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
+		b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
+	b.pressed.connect(on_press)
+	parent.add_child(b)
+
+	var card := StyleBoxFlat.new()
+	card.bg_color = Color(0.08, 0.09, 0.11)
+	card.set_corner_radius_all(14)
+	card.shadow_color = Color(0, 0, 0, 0.55)
+	card.shadow_size = 16
+	card.shadow_offset = Vector2(0, 8)
+	var back := _fill(Panel.new(), b)
+	back.add_theme_stylebox_override("panel", card)
+
+	var mask_style := StyleBoxFlat.new()
+	mask_style.bg_color = Color.WHITE
+	mask_style.set_corner_radius_all(14)
+	var mask := _fill(Panel.new(), b)
+	mask.add_theme_stylebox_override("panel", mask_style)
+	mask.clip_children = CanvasItem.CLIP_CHILDREN_ONLY
+	var pic := _fill(TextureRect.new(), mask) as TextureRect
+	pic.texture = Assets.texture("res://assets/ui/%s.jpg" % art)
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	var shade := _fill(TextureRect.new(), mask) as TextureRect
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0.03, 0.035, 0.05, 0.0))
+	grad.set_color(1, Color(0.03, 0.035, 0.05, 0.95))
+	grad.add_point(0.45, Color(0.03, 0.035, 0.05, 0.1))
+	var gt := GradientTexture2D.new()
+	gt.gradient = grad
+	gt.fill_from = Vector2(0, 0)
+	gt.fill_to = Vector2(0, 1)
+	gt.width = 8
+	gt.height = 64
+	shade.texture = gt
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	shade.stretch_mode = TextureRect.STRETCH_SCALE
+
+	var badge := Panel.new()
+	var bs := StyleBoxFlat.new()
+	bs.bg_color = Color(0.04, 0.045, 0.06, 0.78)
+	bs.set_corner_radius_all(10)
+	bs.set_border_width_all(1)
+	bs.border_color = LINE
+	badge.add_theme_stylebox_override("panel", bs)
+	badge.position = Vector2(14, 14)
+	badge.size = Vector2(42, 42)
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(badge)
+	var ic := TextureRect.new()
+	ic.texture = Assets.texture("res://assets/ui/icons/%s.svg" % icon)
+	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	ic.position = Vector2(9, 9)
+	ic.size = Vector2(24, 24)
+	ic.modulate = Color(1, 0.7, 0.3)
+	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.add_child(ic)
+
+	var caption := VBoxContainer.new()
+	caption.add_theme_constant_override("separation", -4)
+	caption.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	caption.offset_left = 16
+	caption.offset_right = -12
+	caption.offset_top = -66
+	caption.offset_bottom = -12
+	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(caption)
+	var t := Label.new()
+	t.text = title.to_upper()
+	t.add_theme_font_override("font", FONT_BOLD)
+	t.add_theme_font_size_override("font_size", 25)
+	t.add_theme_color_override("font_color", Color.WHITE)
+	t.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.6))
+	t.add_theme_constant_override("shadow_offset_y", 2)
+	caption.add_child(t)
+	var sl := Label.new()
+	sl.text = sub
+	sl.add_theme_font_override("font", FONT_SEMIBOLD)
+	sl.add_theme_font_size_override("font_size", 17)
+	sl.add_theme_color_override("font_color", DIM)
+	caption.add_child(sl)
+	b.set_meta("sub", sl)
+
+	var edge := StyleBoxFlat.new()
+	edge.draw_center = false
+	edge.set_corner_radius_all(14)
+	edge.set_border_width_all(1)
+	edge.border_color = LINE
+	var border := _fill(Panel.new(), b)
+	border.add_theme_stylebox_override("panel", edge)
+
+	var update := func() -> void:
+		var lit := not b.disabled and (b.is_hovered() or b.has_focus())
+		edge.border_color = Color(ACCENT, 0.95) if lit else LINE
+		edge.set_border_width_all(2 if lit else 1)
+		card.shadow_color = Color(ACCENT, 0.32) if lit else Color(0, 0, 0, 0.55)
+		card.shadow_size = 20 if lit else 16
+		card.shadow_offset = Vector2.ZERO if lit else Vector2(0, 8)
+		pic.modulate = Color(0.85, 0.85, 0.85) if lit else Color(0.62, 0.62, 0.64)
+		b.modulate.a = 0.5 if b.disabled else 1.0
+	b.set_meta("update", update)
+	for sig in [b.mouse_entered, b.mouse_exited, b.focus_entered, b.focus_exited]:
+		sig.connect(func() -> void: update.call_deferred())
+	update.call()
+	return b
+
+
+func _fill(c: Control, parent: Control) -> Control:
+	c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(c)
+	return c
 
 
 func _account_pressed() -> void:
@@ -337,6 +573,13 @@ func _account_pressed() -> void:
 func refresh_account() -> void:
 	var signed_in: bool = client != null and client.is_signed_in()
 	_account_label.text = ("Signed in as " + client.display_name()) if signed_in else "Not signed in to rc-track-sim"
+	var dot := StyleBoxFlat.new()
+	dot.bg_color = Color(0.23, 0.82, 0.42) if signed_in else Color(0.45, 0.47, 0.5)
+	dot.set_corner_radius_all(5)
+	if signed_in:
+		dot.shadow_color = Color(0.23, 0.82, 0.42, 0.6)
+		dot.shadow_size = 4
+	_account_dot.add_theme_stylebox_override("panel", dot)
 	_account_button.text = "Sign out" if signed_in else "Sign in…"
 	_single.client = client
 	_single.clear_online()
@@ -517,7 +760,10 @@ func set_online_busy(busy: bool, error := "") -> void:
 func _build_options(p: VBoxContainer) -> void:
 	p.add_child(_label("Options", 34, Color.WHITE))
 	_section(p, "Graphics")
-	var r := _row(p)
+	var r := HFlowContainer.new() # wraps if the labels outgrow the panel
+	r.add_theme_constant_override("h_separation", 10)
+	r.add_theme_constant_override("v_separation", 10)
+	p.add_child(r)
 	_colour_button = _button("", func() -> void: action.emit("colour", null), r)
 	_scale_button = _button("", func() -> void: action.emit("vr_scale", null), r)
 	_fullscreen_button = _button("", func() -> void: action.emit("fullscreen", null), r)
@@ -618,7 +864,9 @@ func refresh(s: Dictionary) -> void:
 	_pause_main.text = "Leave room" if online else "Main menu"
 	_pause_designer.visible = s.get("from_designer", false)
 	_designer_button.disabled = s.in_vr
-	_designer_button.text = "Track designer" + ("  (desktop only)" if s.in_vr else "")
+	_designer_sub.text = "Desktop only" if s.in_vr else "Build your club's layout"
+	_designer_button.get_meta("update").call()
+	_update_panel_style()
 	_vr_drive.set_pressed_no_signal(s.vr_drive)
 	_colour_button.text = "Colours: " + s.colour
 	_scale_button.text = "VR resolution: " + s.vr_scale

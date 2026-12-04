@@ -639,9 +639,19 @@ func _build_menu() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 5
 	add_child(layer)
+	# The hall, blurred, behind the desktop menu.
+	var backdrop := ColorRect.new()
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var blur := ShaderMaterial.new()
+	blur.shader = load("res://assets/shaders/menu_blur.gdshader")
+	backdrop.material = blur
+	backdrop.visible = false
+	layer.add_child(backdrop)
 	menu_centre = CenterContainer.new()
 	menu_centre.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	menu_centre.visible = false
+	menu_centre.visibility_changed.connect(func() -> void: backdrop.visible = menu_centre.visible)
 	layer.add_child(menu_centre)
 	_host_menu()
 

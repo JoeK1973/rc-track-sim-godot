@@ -12,7 +12,7 @@ const MultiplayerPage = preload("res://scripts/multiplayer_page.gd")
 
 ## Asks the main scene to do something: "resume", "reset", "marshal",
 ## "restart", "main_menu", "start" (session dict), "prefs" (single player
-## choices), "open_file", "camera" (mode), "colour", "vr_scale", "volume",
+## choices), "open_file", "camera" (mode), "colour", "vr_scale", "fullscreen", "volume",
 ## "vr", "vr_drive", "recentre", "setup" (setup dictionary, after every change
 ## on the setup sheet), "quit"; online rooms: "online_host" (session dict),
 ## "online_join" (code), "online_leave", "online_start_race", "online_laps" (n),
@@ -44,6 +44,8 @@ var _multi: MultiplayerPage
 var _pause_restart: Button
 var _pause_main: Button
 var _pause_room: Button
+var _pause_designer: Button
+var _designer_button: Button
 var _account_label: Label
 var _account_button: Button
 var _email: LineEdit
@@ -62,6 +64,7 @@ var _vr_button: Button
 var _colour_button: Button
 var _scale_button: Button
 var _sound_button: Button
+var _fullscreen_button: Button
 var _size_label: Label
 var _device_box: VBoxContainer
 var _vr_drive: CheckBox
@@ -299,8 +302,7 @@ func _build_home(p: VBoxContainer) -> void:
 		_single.refresh()
 		go("single"), col)
 	_big_button("Multiplayer", func() -> void: go("multi"), col)
-	var designer := _big_button("Track designer  (coming soon)", func() -> void: pass, col)
-	designer.disabled = true
+	_designer_button = _big_button("Track designer", func() -> void: action.emit("designer", null), col)
 	_big_button("Options", func() -> void: go("options"), col)
 	_big_button("Quit", func() -> void: action.emit("quit", null), col)
 	_spacer(p)
@@ -464,6 +466,7 @@ func _build_options(p: VBoxContainer) -> void:
 	var r := _row(p)
 	_colour_button = _button("", func() -> void: action.emit("colour", null), r)
 	_scale_button = _button("", func() -> void: action.emit("vr_scale", null), r)
+	_fullscreen_button = _button("", func() -> void: action.emit("fullscreen", null), r)
 	_size_label = _label("", 17, Color(0.6, 0.62, 0.66))
 	_size_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	p.add_child(_size_label)
@@ -472,7 +475,7 @@ func _build_options(p: VBoxContainer) -> void:
 	_sound_button = _button("", func() -> void: action.emit("volume", null), _row(p))
 	_section(p, "Controls")
 	_button("Controllers…", func() -> void: go("devices"), _row(p))
-	p.add_child(_label("Keyboard: W/↑ throttle, S/↓ brake, A D/← → steer, R reset, C camera, Space marshal, M sound, Esc pause. Gamepads work without setup; transmitter dongles and Arduino joysticks need a one-off setup in Controllers.", 17, Color(0.6, 0.62, 0.66)))
+	p.add_child(_label("Keyboard: W/↑ throttle, S/↓ brake, A D/← → steer, R reset, C camera, Space marshal, M sound, Esc pause, F11 fullscreen. Gamepads work without setup; transmitter dongles and Arduino joysticks need a one-off setup in Controllers.", 17, Color(0.6, 0.62, 0.66)))
 	_spacer(p)
 	_button("Back", back, _row(p))
 
@@ -497,6 +500,7 @@ func _build_pause(p: VBoxContainer) -> void:
 	r = _row(p)
 	_pause_room = _button("Room…", func() -> void: go("multi"), r)
 	_pause_restart = _button("Restart session", func() -> void: action.emit("restart", null), r)
+	_pause_designer = _button("Back to designer", func() -> void: action.emit("designer", null), r)
 	_pause_main = _button("Main menu", func() -> void: action.emit("main_menu", null), r)
 
 
@@ -557,10 +561,14 @@ func refresh(s: Dictionary) -> void:
 	_pause_room.visible = online
 	_pause_restart.visible = not online
 	_pause_main.text = "Leave room" if online else "Main menu"
+	_pause_designer.visible = s.get("from_designer", false)
+	_designer_button.disabled = s.in_vr
+	_designer_button.text = "Track designer" + ("  (desktop only)" if s.in_vr else "")
 	_vr_drive.set_pressed_no_signal(s.vr_drive)
 	_colour_button.text = "Colours: " + s.colour
 	_scale_button.text = "VR resolution: " + s.vr_scale
 	_sound_button.text = "Sound: " + s.volume
+	_fullscreen_button.text = "Fullscreen: %s (F11)" % ("On" if s.get("fullscreen", false) else "Off")
 	_size_label.text = s.vr_size
 	if s.has("setup"):
 		_pages.setup.set_setup(s.setup)

@@ -39,10 +39,10 @@ saves a frame and quits (also starts practice);
 
 ## Game flow
 
-- **Main menu**: Single player, Multiplayer, Track designer (coming later),
+- **Main menu**: Single player, Multiplayer, Track designer,
   Options, Quit, and your rc-track-sim account (Sign in / Sign out).
-- **Single player**: pick a track from **This computer** (the open track
-  file; *Open track file…* loads another), **My tracks** or **Public tracks**
+- **Single player**: pick a track from **This computer** (your designs from
+  the track designer and the open track file; *Open track file…* loads another), **My tracks** or **Public tracks**
   (your website account's tracks and everyone's public ones, searchable by
   track or creator name; official club tracks are marked ★). Choose
   **Open practice** (no limit) or **Timed practice** (1–30 min), the speed
@@ -115,6 +115,69 @@ messages and state packets arrive intact both ways),
 reads it back, lists peers, refuses joining your own room, deletes it on
 leaving) and `tools/remote_car_shot.gd` (renders other cars and the room
 page from a faked room).
+
+## Track designer
+
+The website's designer (`components/TrackDesigner.tsx`), full screen on the
+desktop (in VR the main menu button says it's desktop only). It has the
+website designer's tools:
+
+- Pieces from your **track set** (your website track sets, read from your
+  account) or the built-in **Any pieces** set (common lengths, no inventory
+  limits) when you're signed out. Drag them onto the track area.
+- Snapping: track ends snap to nearby ends and to the walls (35 cm), yellow
+  markers to the ends of straights, red markers to the round end of ovals.
+  Angle snapping 45°, 22.5° or free (with a 1° spinner).
+- Select (click, Ctrl/Shift-click, drag a box), move (a group moves and snaps
+  as one), rotate (a group rotates about its centre, keeping its joints),
+  change length to the next one in the set, duplicate, lock/unlock, delete,
+  undo/redo. Keys: ←/→ rotate, ↑/↓ length, Delete, L lock, Ctrl+Z, Ctrl+Y.
+- Measure (click two points; on a piece it measures to the centre line),
+  select and delete measurements; the race-direction arrow (add, drag,
+  rotate 45°, delete); track length/width (1–50 m) and rostrum side.
+- Validation, which you can switch off: disconnected track ends (with
+  **Select next**), overlapping pieces, pieces outside the area, and the
+  track set's inventory (pieces and the connectors the joints need). The
+  picking list counts pieces, markers and connectors (T-piece, 45°, 90°,
+  straight join).
+- **Export PDF**: the website's A4 landscape race plan (picking list, the
+  layout to scale with coloured pieces, labels, measurements, arrow,
+  rostrum), written by `scripts/designer/pdf_export.gd`.
+- **Drive track** starts open practice on the layout; the pause menu then has
+  **Back to designer**.
+
+**Signed in, designs save to your website account** (`trackDesigns`, the
+same document the website writes, under the website's Firestore rules), so
+they show up on the website and under Single player → My tracks:
+
+- **Save Track / Save Changes** creates or updates the track (it needs a name
+  and one of your track sets, as on the website).
+- **Settings → Who can view this track?** Private or Public (saved with the
+  next Save).
+- **Club publishing** (club reps for their assigned club, admins for any
+  club): *Official track for this club* makes it public and official; on a
+  saved track it changes straight away, as on the website.
+- **Comments** (public tracks): read, add, edit and delete your own, with
+  your website username.
+- **Open…** lists your website tracks (editable; Save updates them) and
+  public tracks (view only; **Make a copy** saves a private copy to your
+  account to edit).
+
+Signed out, designs save **on this computer** (`user://designs/*.json`, same
+format), appear under Single player → This computer and can be hosted in a
+multiplayer room. Nothing else the designer does writes to Firebase.
+
+The geometry is a port of the website's (`scripts/designer/design_model.gd`,
+same tolerances); one difference: Duplicate can be undone (the website
+forgets to record it).
+
+Checks: `tools/design_model_test.gd` (snapping, connectors, overlaps, ends,
+boundary, inventory, group rotation, undo, save/load), `tools/designer_input_test.gd`
+(real mouse and key events: drag from the palette, snap, move, box select,
+rotate, lock, undo, length, measure, arrow, save, drive and back),
+`tools/designer_cloud_test.gd` (with your account: create, update, make
+public, add/edit/delete a comment, copy, then deletes what it made) and
+`tools/designer_shot.gd` (screenshot and PDF of the sample track).
 
 ## Account and website tracks
 
@@ -283,6 +346,7 @@ it has been seen at rest. Cameras: rostrum, chase, onboard, top (top is desktop 
 | `carModel.ts` (Blender parts) | `scripts/car_visual.gd` | `car_body.glb` + livery atlas (all five liveries), chassis/wing/wheels from `car.glb`, Ackermann wheel posing, contact shadow. |
 | `lib/online/room.ts` | `scripts/online/room_connection.gd`, `scripts/online/rtc_link.gd` | Same Firestore layout and WebRTC channels; Firestore polled rather than listened to. |
 | `onlineRace.ts`, `OnlinePanel.tsx` | `scripts/online/online_race.gd`, `scripts/multiplayer_page.gd` | Same messages, packets, clock sync, grid, standings and results. |
+| `TrackDesigner.tsx` | `scripts/designer/` (`design_model.gd`, `design_canvas.gd`, `designer.gd`, `design_store.gd`, `pdf_export.gd`) | All the editing tools, snapping, validation, picking list, PDF, saving to your account, public/private, official club tracks and comments (see Track designer). |
 | `controllerConfig.ts`, `ControllerSetup.tsx` | `scripts/controller_config.gd`, `scripts/menu.gd` | Same channel model, calibration and detectors; setup wizard in the menu, plus a wake step for devices that only report on movement. |
 | `createCarAudio()` in `TrackDriveSim.tsx` | `scripts/car_audio.gd` | Rewritten rather than ported (the web sound was thin): a synthesised model of a 1/10 electric car (see Sound below). |
 | `TrackDriveSim.tsx` (loop) | `scripts/main.gd` | Fixed 500 Hz step with render interpolation, keyboard/gamepad/VR input, cameras incl. VR rig scaling for chase/onboard, eye-height clamp on the rostrum (1.5–2.0 m above the deck), lap timing and lap-cut rule. |

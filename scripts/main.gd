@@ -19,6 +19,8 @@ const GroundBake = preload("res://scripts/ground_bake.gd")
 const FirebaseClient = preload("res://scripts/firebase_client.gd")
 const RoomConnection = preload("res://scripts/online/room_connection.gd")
 const OnlineRace = preload("res://scripts/online/online_race.gd")
+const Designer = preload("res://scripts/designer/designer.gd")
+const DesignStore = preload("res://scripts/designer/design_store.gd")
 
 const PHYSICS_DT := 1.0 / 500.0
 const ROSTRUM_HEIGHT := HallBuilder.ROSTRUM_HEIGHT
@@ -128,7 +130,7 @@ const SETTINGS_PATH := "user://settings.json"
 const COLOUR_MODES := ["linear", "aces", "filmic", "agx"]
 const COLOUR_LABELS := {"linear": "Vivid (like web)", "aces": "ACES", "filmic": "Filmic", "agx": "AgX (soft)"}
 const VR_SCALES := [1.0, 1.25, 1.5, 1.75]
-var settings := {"colour": "linear", "vr_scale": 1.0, "vr_drive": false, "volume": 1.0,
+var settings := {"colour": "linear", "vr_scale": 1.0, "vr_drive": false, "volume": 1.0, "fullscreen": false,
 	"single": {"source": "local", "mode": "open", "minutes": 5, "speed_class": "club"}}
 
 # Session -----------------------------------------------------------------------
@@ -150,6 +152,9 @@ const CURRENT_SETUP_PATH := "user://current_setup.json"
 # Online rooms (shared with the website).
 var online: OnlineRace = null
 var online_busy := false
+var designer = null # the track designer, once opened
+var designer_open := false
+var from_designer := false # driving a layout straight from the designer
 ## The race in progress: grid start, countdown, laps to go (as the web sim).
 var race := {"active": false, "start_at": 0.0, "laps": 0, "last_cross": -1.0, "finished": false, "go": false, "count": 0}
 var remotes := {} # id -> {visual, tag, seen}
@@ -158,6 +163,7 @@ var _last_phase := ""
 
 func _ready() -> void:
 	_load_settings()
+	_apply_fullscreen()
 	_build_scene_graph()
 	_start_xr()
 	bindings = ControllerConfig.load_bindings()
@@ -167,6 +173,9 @@ func _ready() -> void:
 	add_child(client)
 	menu.client = client
 	client.account_changed.connect(menu.refresh_account)
+	client.account_changed.connect(func() -> void:
+		if designer != null:
+			designer.refresh_account())
 	menu.refresh_account()
 	audio = CarAudio.new()
 	add_child(audio)
@@ -284,6 +293,8 @@ func _load_settings() -> void:
 			settings.single.minutes = int(settings.single.minutes)
 		if data.get("vr_drive") is bool:
 			settings.vr_drive = data.vr_drive
+		if data.get("fullscreen") is bool:
+			settings.fullscreen = data.fullscreen
 		if data.get("vr_scale") is float:
 			settings.vr_scale = clampf(data.vr_scale, 0.5, 2.0)
 
@@ -292,6 +303,23 @@ func _save_settings() -> void:
 	var f := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
 	if f != null:
 		f.store_string(JSON.stringify(settings))
+
+
+## The desktop window fills the screen (borderless) or goes back to a window.
+func _apply_fullscreen() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var want := DisplayServer.WINDOW_MODE_FULLSCREEN if settings.fullscreen else DisplayServer.WINDOW_MODE_WINDOWED
+	if DisplayServer.window_get_mode() != want:
+		DisplayServer.window_set_mode(want)
+
+
+func _toggle_fullscreen() -> void:
+	settings.fullscreen = not settings.fullscreen
+	_apply_fullscreen()
+	_save_settings()
+	if menu != null:
+		menu.refresh(_menu_state())
 
 
 func _apply_volume() -> void:
@@ -614,18 +642,20 @@ func _host_menu() -> void:
 
 func _menu_state() -> Dictionary:
 	return {
-		"tracks": tracks, "track_index": track_index, "speed_class": speed_class,
+		"tracks": _design_tracks() + tracks, "track_index": track_index, "speed_class": speed_class,
 		"camera_mode": camera_mode, "cameras": VR_CAMERAS if in_vr else DESKTOP_CAMERAS,
 		"camera_labels": CAMERA_LABELS, "in_vr": in_vr, "xr_ready": _xr_ready(),
 		"colour": COLOUR_LABELS[settings.colour],
 		"volume": "Off" if float(settings.volume) <= 0.0 else "%d%%" % roundi(float(settings.volume) * 100.0),
 		"vr_scale": "%d%%" % roundi(float(settings.vr_scale) * 100.0),
+		"fullscreen": settings.fullscreen,
 		"vr_size": _vr_size_text(),
 		"vr_drive": settings.vr_drive,
 		"setup": setup,
 		"prefs": settings.single,
 		"session_text": _session_text(),
 		"online": online != null,
+		"from_designer": from_designer,
 	}
 
 
@@ -642,7 +672,7 @@ func _set_menu(open: bool, page := "") -> void:
 	if in_vr:
 		place_panel = 3 if open else 0 # the headset pose catches up with a rig change a frame late
 	vr_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if open and in_vr else SubViewport.UPDATE_DISABLED
-	menu_centre.visible = open and not in_vr
+	menu_centre.visible = open and not in_vr and not designer_open
 	if not open:
 		pointer_down = false
 	# In VR the desktop mouse moves a cursor on the panel (captured so it
@@ -675,6 +705,7 @@ func _on_menu_action(what: String, arg) -> void:
 			_marshal()
 			_set_menu(false)
 		"start":
+			from_designer = false
 			_start_session(arg)
 		"restart":
 			if not session.is_empty():
@@ -684,6 +715,7 @@ func _on_menu_action(what: String, arg) -> void:
 				await _leave_room()
 				return
 			session_mode = "none"
+			from_designer = false
 			_reset_car()
 			_set_menu(true, "home")
 		"prefs":
@@ -712,6 +744,8 @@ func _on_menu_action(what: String, arg) -> void:
 			_apply_colour()
 			_save_settings()
 			menu.refresh(_menu_state())
+		"fullscreen":
+			_toggle_fullscreen()
 		"volume":
 			var vi := VOLUMES.find(float(settings.volume))
 			settings.volume = VOLUMES[(vi + 1) % VOLUMES.size()]
@@ -755,6 +789,62 @@ func _on_menu_action(what: String, arg) -> void:
 				online.back_to_lobby()
 		"online_drive":
 			_set_menu(false)
+		"designer":
+			_open_designer()
+
+
+# --- Track designer ------------------------------------------------------------------------
+
+func _open_designer() -> void:
+	if in_vr:
+		_toast("The track designer is on the desktop: turn VR off in Options to use it.")
+		return
+	if designer == null:
+		designer = Designer.new()
+		var t: Theme = menu.theme.duplicate()
+		t.default_font_size = 16
+		designer.theme = t
+		designer.client = client
+		designer.request.connect(_on_designer_request)
+		var layer := CanvasLayer.new()
+		layer.layer = 6
+		add_child(layer)
+		layer.add_child(designer)
+	if session_mode != "none": # back from driving the layout
+		session_mode = "none"
+		_reset_car()
+	from_designer = false
+	designer_open = true
+	designer.visible = true
+	_set_menu(true) # holds the car; the designer covers the screen
+
+
+func _on_designer_request(what: String, arg) -> void:
+	match what:
+		"close":
+			designer_open = false
+			designer.visible = false
+			_set_menu(true, "home")
+		"drive":
+			designer_open = false
+			designer.visible = false
+			_start_session({"track": arg, "mode": "open", "minutes": 5, "speed_class": speed_class})
+			from_designer = true
+		"tracks_changed":
+			menu._single.clear_online()
+
+
+## Designs saved by the designer, as tracks (listed under "This computer").
+func _design_tracks() -> Array:
+	var out: Array = []
+	for d in DesignStore.list():
+		var t = TrackLoader.normalise(d.data)
+		if t != null and not t.pieces.is_empty():
+			if t.name == "":
+				t.name = "Untitled design"
+			t["design"] = d.id
+			out.append(t)
+	return out
 
 
 ## VR: a laser from the controller; where it meets the panel becomes the mouse,
@@ -1065,6 +1155,11 @@ func _process(delta: float) -> void:
 
 ## VR menu: the desktop mouse drives a cursor on the panel.
 func _input(event: InputEvent) -> void:
+	# F11 anywhere (menus, driving, the designer).
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F11:
+		get_viewport().set_input_as_handled()
+		_toggle_fullscreen()
+		return
 	if not (in_vr and menu_open and vr_viewport != null):
 		return
 	# Keys go to the panel too (setup name field, wizard key detection).
@@ -1097,6 +1192,8 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if designer_open:
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_R:
@@ -1125,6 +1222,8 @@ func _unhandled_input(event: InputEvent) -> void:
 ## Esc / Tab / pad Start / VR left Y: pause and resume while driving; in the
 ## menus, back a page.
 func _menu_key() -> void:
+	if designer_open:
+		return
 	if not menu_open:
 		if session_mode != "none":
 			_set_menu(true, "pause")

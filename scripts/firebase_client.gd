@@ -100,7 +100,7 @@ func sign_out() -> void:
 	_id_token = ""
 	if FileAccess.file_exists(ACCOUNT_PATH):
 		DirAccess.remove_absolute(ACCOUNT_PATH)
-	for f in ["my_tracks.json", "public_tracks.json"]:
+	for f in ["my_tracks.json", "public_tracks.json", "track_sets.json"]:
 		if FileAccess.file_exists(CACHE_DIR + "/" + f):
 			DirAccess.remove_absolute(CACHE_DIR + "/" + f)
 	account_changed.emit()
@@ -324,6 +324,52 @@ func fetch_tracks(which: String) -> Dictionary:
 	return {"tracks": [], "error": error, "cached": false}
 
 
+## Your track sets (the designer's piece inventories), read only:
+## {sets: [{id, name, pieces: [{id, type, length, quantity?}]}], error, cached}.
+func fetch_track_sets() -> Dictionary:
+	var cache := CACHE_DIR + "/track_sets.json"
+	var token := await _token()
+	if token == "":
+		return {"sets": [], "error": "", "cached": false}
+	var body := {"structuredQuery": {
+		"from": [{"collectionId": "trackSets"}],
+		"where": {"fieldFilter": {"field": {"fieldPath": "ownerId"}, "op": "EQUAL", "value": {"stringValue": uid}}},
+	}}
+	var r := await _request("https://firestore.googleapis.com/v1/projects/%s/databases/(default)/documents:runQuery" % project_id,
+		HTTPClient.METHOD_POST, body, "application/json", token)
+	var raw = null
+	var error := ""
+	if r.code == 200 and r.data is Array:
+		raw = r.data
+		var f := FileAccess.open(cache, FileAccess.WRITE)
+		if f != null:
+			f.store_string(JSON.stringify(r.data))
+	else:
+		error = "Couldn't load your track sets (%s)." % ("no connection" if r.code == 0 else str(r.code))
+		if FileAccess.file_exists(cache):
+			raw = JSON.parse_string(FileAccess.get_file_as_string(cache))
+			error += " Using the copy from last time."
+	var sets: Array = []
+	for item in (raw if raw is Array else []):
+		if not (item is Dictionary) or not (item.get("document") is Dictionary):
+			continue
+		var doc: Dictionary = item.document
+		var plain = TrackLoader._from_firestore({"mapValue": {"fields": doc.get("fields", {})}})
+		if not (plain is Dictionary):
+			continue
+		plain["id"] = str(doc.get("name", "")).get_file()
+		if not (plain.get("pieces") is Array):
+			plain["pieces"] = []
+		sets.append(plain)
+	sets.sort_custom(func(a, b) -> bool: return str(a.get("name", "")).naturalnocasecmp_to(str(b.get("name", ""))) < 0)
+	return {"sets": sets, "error": error, "cached": raw != null and error != ""}
+
+
+## One of the website's track designs, as stored (for the designer), or null.
+func fetch_design(id: String):
+	return await _get_document("trackDesigns/" + id)
+
+
 static func _sorted(list: Array) -> Array:
 	list.sort_custom(func(a, b) -> bool: return str(a.get("updated", "")) > str(b.get("updated", "")))
 	return list
@@ -391,6 +437,49 @@ func firestore_list(path: String) -> Dictionary:
 			docs.append({"id": str(d.name).get_file(),
 				"data": TrackLoader._from_firestore({"mapValue": {"fields": d.get("fields", {})}})})
 	return {"code": r.code, "docs": docs}
+
+
+## A new document id, made the way the Firestore SDKs make them.
+static func new_doc_id() -> String:
+	const CHARS := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	var crypto := Crypto.new()
+	var bytes := crypto.generate_random_bytes(20)
+	var id := ""
+	for b in bytes:
+		id += CHARS[b % CHARS.length()]
+	return id
+
+
+## Creates or updates a document in one write, like the website's
+## addDoc/updateDoc with serverTimestamp(): `server_time` fields are set to
+## the server's time. With `mask`, only those fields change (a masked field
+## missing from `fields` is deleted). must_exist: true = update only,
+## false = create only, null = either. Returns the HTTP code.
+func firestore_commit(path: String, fields: Dictionary, mask = null, server_time: Array = [], must_exist = null) -> int:
+	var token := await _token()
+	if token == "":
+		return 401
+	var write := {
+		"update": {"name": "projects/%s/databases/(default)/documents/%s" % [project_id, path],
+			"fields": to_firestore(fields).mapValue.fields},
+	}
+	if mask is Array:
+		write["updateMask"] = {"fieldPaths": mask}
+	if not server_time.is_empty():
+		write["updateTransforms"] = server_time.map(func(f: String) -> Dictionary: return {"fieldPath": f, "setToServerValue": "REQUEST_TIME"})
+	if must_exist != null:
+		write["currentDocument"] = {"exists": must_exist}
+	var r := await _request("https://firestore.googleapis.com/v1/projects/%s/databases/(default)/documents:commit" % project_id,
+		HTTPClient.METHOD_POST, {"writes": [write]}, "application/json", token)
+	return r.code
+
+
+## Your website profile ({username, displayName, role, clubId, ...}) or null.
+func fetch_profile():
+	var profile = await _get_document("profiles/" + uid)
+	if profile is Dictionary and str(profile.get("username", "")) != "":
+		username = str(profile.username)
+	return profile
 
 
 static func to_firestore(v) -> Dictionary:

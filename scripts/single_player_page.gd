@@ -216,7 +216,7 @@ func _fill_list() -> void:
 	var text := ""
 	if prefs.source == "local":
 		_shown = local_tracks
-		text = "Tracks from the open file. Open a JSON exported from the website, or sign in to use your website tracks."
+		text = "Your designs from the track designer and the tracks in the open file. Open a JSON exported from the website, or sign in to use your website tracks."
 	elif not signed_in:
 		text = "Sign in with your rc-track-sim account (the website's) to drive your own tracks and everyone's public ones."
 	elif _loading == prefs.source:

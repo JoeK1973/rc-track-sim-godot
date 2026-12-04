@@ -365,6 +365,61 @@ func fetch_track_sets() -> Dictionary:
 	return {"sets": sets, "error": error, "cached": raw != null and error != ""}
 
 
+# --- Race events ------------------------------------------------------------------------
+# raceEvents/{id}: the event (race_event.gd) as the website stores it too, with
+# heats as [{drivers}] (Firestore can't hold arrays of arrays), plus hostUid,
+# hostName, trackName, roomCode, drivers (everyone's uid), createdAt, updatedAt.
+
+## Saves a race event you're hosting. first: creates it (createdAt).
+func save_event(ev: Dictionary, host_name: String, room_code: String, first: bool) -> int:
+	var doc := {}
+	for k in ["stage", "config", "entries", "races", "finals", "current", "trackName"]:
+		doc[k] = ev.get(k)
+	doc["heats"] = ev.heats.map(func(h) -> Dictionary: return {"drivers": h})
+	doc["hostUid"] = uid
+	doc["hostName"] = host_name
+	doc["roomCode"] = room_code
+	doc["drivers"] = ev.entries.map(func(e) -> String: return e.id)
+	if first:
+		return await firestore_commit("raceEvents/" + str(ev.id), doc, null, ["createdAt", "updatedAt"])
+	return await firestore_commit("raceEvents/" + str(ev.id), doc, doc.keys() + ["updatedAt"], ["updatedAt"], true)
+
+
+## The latest race events (newest first): {events: [event], error}.
+func fetch_events() -> Dictionary:
+	var token := await _token()
+	if token == "":
+		return {"events": [], "error": "Sign in to see results."}
+	var body := {"structuredQuery": {
+		"from": [{"collectionId": "raceEvents"}],
+		"orderBy": [{"field": {"fieldPath": "updatedAt"}, "direction": "DESCENDING"}],
+		"limit": 40,
+	}}
+	var r := await _request("https://firestore.googleapis.com/v1/projects/%s/databases/(default)/documents:runQuery" % project_id,
+		HTTPClient.METHOD_POST, body, "application/json", token)
+	if r.code != 200 or not (r.data is Array):
+		return {"events": [], "error": "Couldn't load results (%s)." % ("no connection" if r.code == 0 else str(r.code))}
+	var out: Array = []
+	for item in r.data:
+		if item is Dictionary and item.get("document") is Dictionary:
+			var ev = TrackLoader._from_firestore({"mapValue": {"fields": item.document.get("fields", {})}})
+			if ev is Dictionary:
+				ev["id"] = str(item.document.get("name", "")).get_file()
+				out.append(event_from_doc(ev))
+	return {"events": out, "error": ""}
+
+
+## A stored event back in race_event.gd's shape.
+static func event_from_doc(ev: Dictionary) -> Dictionary:
+	ev["heats"] = (ev.get("heats", []) as Array).map(func(h) -> Array: return h.get("drivers", []) if h is Dictionary else [])
+	load("res://scripts/online/online_race.gd")._numbers(ev)
+	ev["config"] = load("res://scripts/online/race_event.gd").clean_config(ev.get("config", {}) if ev.get("config") is Dictionary else {})
+	for k in ["entries", "races", "finals"]:
+		if not (ev.get(k) is Array):
+			ev[k] = []
+	return ev
+
+
 ## One of the website's track designs, as stored (for the designer), or null.
 func fetch_design(id: String):
 	return await _get_document("trackDesigns/" + id)

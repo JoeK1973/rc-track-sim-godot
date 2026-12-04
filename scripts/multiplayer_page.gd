@@ -5,7 +5,8 @@
 extends VBoxContainer
 
 ## "back", "sign_in", "host" (pick a track to host on), "join" (code),
-## "leave", "start_race", "laps" (n), "lobby", "drive"
+## "leave", "start_race", "laps" (n), "lobby", "drive", "event" (the race
+## event page), "results" (saved race events)
 signal request(what: String, arg)
 
 const DIM := Color(0.62, 0.64, 0.68)
@@ -43,6 +44,8 @@ var _start: Button
 var _lobby: Button
 var _message: Label
 var _drive: Button
+var _event: Button
+var _results: Button
 
 
 func _ready() -> void:
@@ -81,6 +84,7 @@ func _ready() -> void:
 	_join = _button("Join", _join_pressed, j)
 	_status = _label("", 18, Color(1.0, 0.72, 0.45))
 	_out.add_child(_status)
+	_results = _button("Results…", func() -> void: request.emit("results", null), _row(_out))
 
 	# In a room ---------------------------------------------------------------------------
 	_in = VBoxContainer.new()
@@ -132,6 +136,7 @@ func _ready() -> void:
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bottom.add_child(gap)
+	_event = _button("Race event…", func() -> void: request.emit("event", null), bottom)
 	_lobby = _button("Back to lobby", func() -> void: request.emit("lobby", null), bottom)
 	_drive = _button("Drive", func() -> void: request.emit("drive", null), bottom)
 	_start = _button("Start race", func() -> void: request.emit("start_race", null), bottom)
@@ -202,6 +207,7 @@ func refresh() -> void:
 		_host.disabled = busy
 		_code.editable = signed_in and not busy
 		_status.text = "Working…" if busy and error == "" else error
+		_results.visible = signed_in
 		_update_join()
 		return
 	var host: bool = race.is_host()
@@ -247,9 +253,13 @@ func refresh() -> void:
 			t += "P%d   %s   [color=#a0a4aa]%s[/color]\n" % [pos, name_text, detail]
 			pos += 1
 	_people.text = t
-	_laps_row.visible = host and race.phase == "lobby"
+	var in_event: bool = race.event != null
+	_event.text = ("Race event: " + {"setup": "setting up", "seeding": "seeding", "qualifying": "qualifying", "break": "break",
+		"finals": "finals", "done": "results"}.get(race.event.stage, "") + "…") if in_event else "Race event…"
+	_event.visible = host or in_event
+	_laps_row.visible = host and race.phase == "lobby" and not in_event
 	_laps.text = str(race.laps)
-	_start.visible = host and race.phase == "lobby"
+	_start.visible = host and race.phase == "lobby" and not in_event
 	_lobby.visible = host and race.phase == "results"
 	_drive.text = "Back to the car" if race.phase in ["countdown", "racing"] else "Drive"
 	_message.text = race.message

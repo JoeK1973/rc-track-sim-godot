@@ -86,6 +86,50 @@ their own rc-track-sim account.
 - **Leave room** (on the room page, or the pause menu) closes it; a host
   leaving ends the room for everyone, as on the website.
 
+### Race events
+
+In a room the host can run a race meeting: **Race event…** on the room page,
+then **Set up a race event**. Everyone in the room is entered (and anyone who
+joins during setup).
+
+- **Qualifying**: rounds (default 3) of heats of up to 6. The host moves
+  drivers between heats (◀ ▶) or picks **Random heats**; or a **seeding run**
+  (default 2 minutes, random heats) sets the qualifying heats, fastest in the
+  last heat. Ranking: **split** (each driver's best laps plus time, then the
+  next best) or **round by round** (position points per round across all
+  heats, the best N rounds count).
+- **Finals**: A (fastest) to Z, up to 6 drivers each (the host chooses),
+  run from the lowest letter up. **Bump-ups** (on/off, how many): the top
+  finishers of each final join the one above. The A final can have several
+  **legs** (position points, best N legs count, ties by the best single leg);
+  the others are one leg.
+- **Comfort break** before the finals: timed (the finals start when it runs
+  out, or earlier) or until the host starts them.
+- Races in an event are **timed**: when the time is up each driver finishes
+  the lap they're on, and the result is laps plus time ("18 laps in 5:03.45").
+  Drivers not in a race watch it: their car is parked and the camera follows
+  the leader.
+- The host runs it race by race (**Start Qualifying round 1 · Heat 2**…); the
+  event page shows what's next, the qualifying table, the finals and the
+  overall result.
+- **Results**: the host saves the event to the website (`raceEvents/{id}`,
+  after qualifying and at the end). **Multiplayer → Results…** lists them; the
+  website's Results page shows the same.
+
+Website players can take part either way round: the website has the same
+rules (`lib/online/raceEvent.ts`) and messages. Rules:
+`scripts/online/race_event.gd`; messages: `scripts/online/online_race.gd`
+(`start` with `minutes`, `drivers` and `title`; `finish` with `laps`;
+`results` with `results`; `event`); pages: `scripts/event_page.gd`,
+`scripts/results_page.gd`.
+
+Checks: `tools/race_event_test.gd` (the rules; writes the cases the website's
+`tools/raceEventCheck.mjs` checks too), `tools/event_room_test.gd` (a whole
+event through the room code with a host and two guests; `dump`/`replay`
+swap message logs with the website's `tools/eventCrossCheck.mjs`, so each
+side's guest follows the other side's host) and `tools/event_shot.gd`
+(screenshots of the event page).
+
 How it works (a port of the website's `lib/online/room.ts` and
 `components/drive/onlineRace.ts`, same messages and packets):
 `scripts/online/room_connection.gd` uses Firestore (`rooms/{code}` and
@@ -346,6 +390,7 @@ it has been seen at rest. Cameras: rostrum, chase, onboard, top (top is desktop 
 | `carModel.ts` (Blender parts) | `scripts/car_visual.gd` | `car_body.glb` + livery atlas (all five liveries), chassis/wing/wheels from `car.glb`, Ackermann wheel posing, contact shadow. |
 | `lib/online/room.ts` | `scripts/online/room_connection.gd`, `scripts/online/rtc_link.gd` | Same Firestore layout and WebRTC channels; Firestore polled rather than listened to. |
 | `onlineRace.ts`, `OnlinePanel.tsx` | `scripts/online/online_race.gd`, `scripts/multiplayer_page.gd` | Same messages, packets, clock sync, grid, standings and results. |
+| `lib/online/raceEvent.ts`, `EventPanel.tsx`, `app/results/` | `scripts/online/race_event.gd`, `scripts/event_page.gd`, `scripts/results_page.gd` | Race events: same rules (checked against shared test cases), messages and `raceEvents` documents. |
 | `TrackDesigner.tsx` | `scripts/designer/` (`design_model.gd`, `design_canvas.gd`, `designer.gd`, `design_store.gd`, `pdf_export.gd`) | All the editing tools, snapping, validation, picking list, PDF, saving to your account, public/private, official club tracks and comments (see Track designer). |
 | `controllerConfig.ts`, `ControllerSetup.tsx` | `scripts/controller_config.gd`, `scripts/menu.gd` | Same channel model, calibration and detectors; setup wizard in the menu, plus a wake step for devices that only report on movement. |
 | `createCarAudio()` in `TrackDriveSim.tsx` | `scripts/car_audio.gd` | Rewritten rather than ported (the web sound was thin): a synthesised model of a 1/10 electric car (see Sound below). |

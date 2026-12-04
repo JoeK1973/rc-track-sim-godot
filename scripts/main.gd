@@ -43,6 +43,8 @@ var left_ctrl: XRController3D
 var right_ctrl: XRController3D
 var vr_hud: Label3D
 var hud: Label
+var fps_label: Label # the FPS counter (Options → Graphics), top right over everything
+var _fps_timer := 0.0
 var toast_label: Label
 var help_label: Label
 var car_visual: CarVisual
@@ -130,7 +132,7 @@ const SETTINGS_PATH := "user://settings.json"
 const COLOUR_MODES := ["linear", "aces", "filmic", "agx"]
 const COLOUR_LABELS := {"linear": "Vivid (like web)", "aces": "ACES", "filmic": "Filmic", "agx": "AgX (soft)"}
 const VR_SCALES := [1.0, 1.25, 1.5, 1.75]
-var settings := {"colour": "linear", "vr_scale": 1.0, "vr_drive": false, "volume": 1.0, "fullscreen": false,
+var settings := {"colour": "linear", "vr_scale": 1.0, "vr_drive": false, "volume": 1.0, "fullscreen": false, "show_fps": false,
 	"single": {"source": "local", "mode": "open", "minutes": 5, "speed_class": "club"}}
 
 # Session -----------------------------------------------------------------------
@@ -156,7 +158,8 @@ var designer = null # the track designer, once opened
 var designer_open := false
 var from_designer := false # driving a layout straight from the designer
 ## The race in progress: grid start, countdown, laps to go (as the web sim).
-var race := {"active": false, "start_at": 0.0, "laps": 0, "last_cross": -1.0, "finished": false, "go": false, "count": 0}
+var race := {"active": false, "start_at": 0.0, "laps": 0, "minutes": 0, "last_cross": -1.0, "finished": false, "go": false,
+	"count": 0, "watching": false, "time_up": false}
 var remotes := {} # id -> {visual, tag, seen}
 var _last_phase := ""
 
@@ -295,6 +298,8 @@ func _load_settings() -> void:
 			settings.vr_drive = data.vr_drive
 		if data.get("fullscreen") is bool:
 			settings.fullscreen = data.fullscreen
+		if data.get("show_fps") is bool:
+			settings.show_fps = data.show_fps
 		if data.get("vr_scale") is float:
 			settings.vr_scale = clampf(data.vr_scale, 0.5, 2.0)
 
@@ -312,6 +317,17 @@ func _apply_fullscreen() -> void:
 	var want := DisplayServer.WINDOW_MODE_FULLSCREEN if settings.fullscreen else DisplayServer.WINDOW_MODE_WINDOWED
 	if DisplayServer.window_get_mode() != want:
 		DisplayServer.window_set_mode(want)
+
+
+## The FPS counter, refreshed four times a second (also shown on the VR HUD).
+func _update_fps(delta: float) -> void:
+	if fps_label == null:
+		return
+	fps_label.visible = settings.show_fps
+	_fps_timer += delta
+	if settings.show_fps and _fps_timer >= 0.25:
+		_fps_timer = 0.0
+		fps_label.text = "%d FPS" % roundi(Engine.get_frames_per_second())
 
 
 func _toggle_fullscreen() -> void:
@@ -406,6 +422,22 @@ func _build_scene_graph() -> void:
 	origin.add_child(vr_hud)
 
 
+	var fps_layer := CanvasLayer.new()
+	fps_layer.layer = 100
+	add_child(fps_layer)
+	fps_label = Label.new()
+	fps_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	fps_label.offset_left = -140
+	fps_label.offset_right = -14
+	fps_label.offset_top = 10
+	fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	fps_label.add_theme_font_size_override("font_size", 18)
+	fps_label.add_theme_color_override("font_color", Color(0.6, 1.0, 0.6))
+	fps_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	fps_label.add_theme_constant_override("outline_size", 6)
+	fps_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fps_label.visible = false
+	fps_layer.add_child(fps_label)
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	hud = Label.new()
@@ -649,6 +681,7 @@ func _menu_state() -> Dictionary:
 		"volume": "Off" if float(settings.volume) <= 0.0 else "%d%%" % roundi(float(settings.volume) * 100.0),
 		"vr_scale": "%d%%" % roundi(float(settings.vr_scale) * 100.0),
 		"fullscreen": settings.fullscreen,
+		"show_fps": settings.show_fps,
 		"vr_size": _vr_size_text(),
 		"vr_drive": settings.vr_drive,
 		"setup": setup,
@@ -746,6 +779,10 @@ func _on_menu_action(what: String, arg) -> void:
 			menu.refresh(_menu_state())
 		"fullscreen":
 			_toggle_fullscreen()
+		"show_fps":
+			settings.show_fps = not settings.show_fps
+			_save_settings()
+			menu.refresh(_menu_state())
 		"volume":
 			var vi := VOLUMES.find(float(settings.volume))
 			settings.volume = VOLUMES[(vi + 1) % VOLUMES.size()]
@@ -1041,6 +1078,8 @@ func _reset_car() -> void:
 
 ## R / reset button: in a race it puts the car back where it is (a marshal), not on the grid.
 func _reset_pressed() -> void:
+	if race.active and race.watching:
+		return
 	if race.active:
 		if RoomConnection.now_ms() >= race.start_at:
 			_marshal()
@@ -1079,6 +1118,7 @@ func _cycle_camera() -> void:
 # --- Main loop --------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	_update_fps(delta)
 	if built == null or car == null:
 		return
 	var dt := minf(0.05, maxf(0.0, delta))
@@ -1096,7 +1136,8 @@ func _process(delta: float) -> void:
 	vr_hud.visible = driving
 	# The car waits while the menu is open, and on the grid until "GO".
 	# Online the race goes on while the menu is open (the car just coasts).
-	var held := (menu_open and online == null) or session_state == "countdown" or session_mode == "none"
+	var watching: bool = race.active and race.watching
+	var held := (menu_open and online == null) or session_state == "countdown" or session_mode == "none" or watching
 	accumulator = 0.0 if held else accumulator + dt
 	if menu_open and in_vr:
 		_update_vr_pointer()
@@ -1113,6 +1154,7 @@ func _process(delta: float) -> void:
 	while not trail.is_empty() and sim_time - trail[0][0] > 2.0:
 		trail.pop_front()
 	if online != null:
+		online.update_event()
 		online.update({"x": car.x, "y": car.y, "heading": car.heading, "vx": car.vx, "vy": car.vy,
 			"yawRate": car.yawRate, "steer": car.steer, "wheelSpin": car.wheelSpin},
 			{"laps": laps if race.active else 0, "lastCross": race.last_cross if race.active else -1.0})
@@ -1125,6 +1167,7 @@ func _process(delta: float) -> void:
 	view_y = car.y if jumped else prev_y + (car.y - prev_y) * alpha
 	view_heading = car.heading if jumped else prev_heading + (car.heading - prev_heading) * alpha
 	if car_visual != null:
+		car_visual.visible = not watching
 		car_visual.position = Vector3(view_x, 0, view_y)
 		# A touch of body roll for feel (about the car's own long axis here).
 		var lateral_g := car.yawRate * car.forwardSpeed
@@ -1510,7 +1553,16 @@ func _update_laps() -> void:
 					var is_best: bool = best_lap == null or time < best_lap
 					if is_best:
 						best_lap = time
-					if race.active and not race.finished:
+					if race.active and not race.finished and race.minutes > 0:
+						race.last_cross = (RoomConnection.now_ms() - race.start_at) / 1000.0
+						if race.last_cross >= race.minutes * 60.0:
+							race.finished = true
+							online.finish(race.last_cross, laps)
+							_beep(1320.0, 0.8)
+							_toast("Finished! %d lap%s in %s" % [laps, "" if laps == 1 else "s", _format_time(race.last_cross)])
+						else:
+							_toast("Lap %d · %s" % [laps, _format_time(time)])
+					elif race.active and not race.finished and not race.watching:
 						race.last_cross = (RoomConnection.now_ms() - race.start_at) / 1000.0
 						if laps >= race.laps:
 							race.finished = true
@@ -1555,7 +1607,7 @@ func _update_hud() -> void:
 	var line := _session_text()
 	hud.text = "%s%s\n%.0f km/h   %s   %s camera%s" % [line + "   " if line != "" else "", timing, speed, CarPhysics.SPEED_CLASSES[speed_class].label,
 		CAMERA_LABELS[camera_mode], "   VR" if in_vr else ""]
-	vr_hud.text = "%s%.0f km/h\n%s\nBest %s" % [line + "\n" if line != "" else "", speed, _format_time(current), _format_time(best_lap)]
+	vr_hud.text = ("%d FPS\n" % roundi(Engine.get_frames_per_second()) if settings.show_fps else "") + "%s%.0f km/h\n%s\nBest %s" % [line + "\n" if line != "" else "", speed, _format_time(current), _format_time(best_lap)]
 
 
 func _toast(message: String) -> void:
@@ -1635,6 +1687,11 @@ func _session_text() -> String:
 			if online == null:
 				return ""
 			var now := RoomConnection.now_ms()
+			if race.active and race.watching:
+				var what: String = online.race_title if online.race_title != "" else "The race"
+				if now < race.start_at:
+					return "%s starts in %d · watching" % [what, ceili((race.start_at - now) / 1000.0)]
+				return "Watching %s" % what + (" · %s left" % _clock_text(race.minutes * 60.0 - (now - race.start_at) / 1000.0) if race.minutes > 0 else "")
 			if race.active:
 				if now < race.start_at:
 					return "Race starts in %d" % ceili((race.start_at - now) / 1000.0)
@@ -1645,6 +1702,10 @@ func _session_text() -> String:
 				var count: int = maxi(1, online.standings.size())
 				if race.finished:
 					return "Finished P%d of %d" % [position, count]
+				if race.minutes > 0:
+					var left: float = race.minutes * 60.0 - (now - race.start_at) / 1000.0
+					return "P%d of %d · %d lap%s · %s" % [position, count, laps, "" if laps == 1 else "s",
+						(_clock_text(left) + " left") if left > 0.0 else "finish this lap"]
 				return "P%d of %d · Lap %d/%d" % [position, count, mini(laps + 1, race.laps), race.laps]
 			match online.phase:
 				"results":
@@ -1763,6 +1824,7 @@ func _enter_room(conn: RoomConnection, my_name: String, track: Dictionary) -> vo
 	online.race_start.connect(_on_race_start)
 	online.lobby.connect(func() -> void: race.active = false)
 	online.changed.connect(_on_online_changed)
+	online.event_save.connect(_save_event)
 	_last_phase = online.phase
 	menu.set_online_busy(false)
 	menu.set_online(online)
@@ -1797,7 +1859,19 @@ func _leave_room() -> void:
 	leaving.queue_free()
 
 
-func _on_race_start(slot: int, start_at_local: float, race_laps: int) -> void:
+## m:ss for a countdown.
+static func _clock_text(seconds: float) -> String:
+	var s := maxi(0, ceili(seconds))
+	return "%d:%02d" % [s / 60, s % 60]
+
+
+func _on_race_start(slot: int, start_at_local: float, race_laps: int, race_minutes: int) -> void:
+	if slot < 0:
+		# Not in this race: watch it (the camera follows the leader).
+		race = {"active": true, "start_at": start_at_local, "laps": race_laps, "minutes": race_minutes, "last_cross": -1.0,
+			"finished": true, "go": false, "count": 0, "watching": true, "time_up": false}
+		_set_menu(false)
+		return
 	var pose := _grid_pose(slot)
 	car = CarPhysics.create_state(pose.x, pose.y, pose.heading)
 	prev_x = car.x
@@ -1810,8 +1884,8 @@ func _on_race_start(slot: int, start_at_local: float, race_laps: int) -> void:
 	last_lap = null
 	if built.has_start_line:
 		previous_side = _line_side(car.x, car.y)
-	race = {"active": true, "start_at": start_at_local, "laps": race_laps, "last_cross": -1.0,
-		"finished": false, "go": false, "count": 0}
+	race = {"active": true, "start_at": start_at_local, "laps": race_laps, "minutes": race_minutes, "last_cross": -1.0,
+		"finished": false, "go": false, "count": 0, "watching": false, "time_up": false}
 	cam_initialised = false
 	_set_menu(false)
 
@@ -1822,7 +1896,24 @@ func _on_online_changed() -> void:
 	if online.phase == "results" and _last_phase != "results":
 		_set_menu(true, "home")
 		menu.go("multi")
+		if online.event != null:
+			menu._on_multi_request("event", null)
 	_last_phase = online.phase
+
+
+## Host: saves the race event to the website (after qualifying, and at the end).
+var _saved_events := {}
+func _save_event() -> void:
+	if online == null or online.event == null:
+		return
+	var ev: Dictionary = online.event.duplicate(true)
+	var first: bool = not _saved_events.has(ev.id)
+	var code: int = await client.save_event(ev, online.self_name, online.connection.code, first)
+	if code == 200:
+		_saved_events[ev.id] = true
+		_toast("Results saved" if ev.stage == "done" else "Qualifying results saved")
+	else:
+		_toast("Couldn't save the results (%d)" % code)
 
 
 ## Countdown beeps and GO; true while the car is held on the grid.
@@ -1845,7 +1936,34 @@ func _update_race() -> bool:
 		online.mark_racing()
 		_beep(1320.0, 0.5)
 		_toast("GO!")
+	if race.minutes > 0 and not race.time_up and now - race.start_at >= race.minutes * 60000.0:
+		race.time_up = true
+		if not race.watching:
+			_beep(990.0, 0.6)
+			_toast("Time's up: finish this lap")
+	if race.watching:
+		_follow_leader()
+		return true
 	return false
+
+
+## Watching a race: our (hidden, parked) car sits on the leader so the
+## cameras follow them.
+func _follow_leader() -> void:
+	var cars := online.remote_cars()
+	if cars.is_empty():
+		return
+	var lead: Dictionary = cars[0]
+	for row in online.standings:
+		var found := cars.filter(func(c) -> bool: return c.id == row.id)
+		if not found.is_empty():
+			lead = found[0]
+			break
+	var p: Dictionary = lead.pose
+	car = CarPhysics.create_state(p.x, p.y, p.heading)
+	prev_x = car.x
+	prev_y = car.y
+	prev_heading = car.heading
 
 
 ## Grid slots behind the start line: two staggered columns (as the web sim).

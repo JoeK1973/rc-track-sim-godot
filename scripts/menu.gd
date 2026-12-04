@@ -9,10 +9,12 @@ const CarPhysics = preload("res://scripts/car_physics.gd")
 const SetupSheet = preload("res://scripts/setup_sheet.gd")
 const SinglePlayerPage = preload("res://scripts/single_player_page.gd")
 const MultiplayerPage = preload("res://scripts/multiplayer_page.gd")
+const EventPage = preload("res://scripts/event_page.gd")
+const ResultsPage = preload("res://scripts/results_page.gd")
 
 ## Asks the main scene to do something: "resume", "reset", "marshal",
 ## "restart", "main_menu", "start" (session dict), "prefs" (single player
-## choices), "open_file", "camera" (mode), "colour", "vr_scale", "fullscreen", "volume",
+## choices), "open_file", "camera" (mode), "colour", "vr_scale", "fullscreen", "show_fps", "volume",
 ## "vr", "vr_drive", "recentre", "setup" (setup dictionary, after every change
 ## on the setup sheet), "quit"; online rooms: "online_host" (session dict),
 ## "online_join" (code), "online_leave", "online_start_race", "online_laps" (n),
@@ -41,6 +43,8 @@ var _pages: Dictionary = {}
 var _nav: Array = [] # pages to go back to
 var _single: SinglePlayerPage
 var _multi: MultiplayerPage
+var _event: EventPage
+var _results: ResultsPage
 var _pause_restart: Button
 var _pause_main: Button
 var _pause_room: Button
@@ -65,6 +69,7 @@ var _colour_button: Button
 var _scale_button: Button
 var _sound_button: Button
 var _fullscreen_button: Button
+var _fps_button: Button
 var _size_label: Label
 var _device_box: VBoxContainer
 var _vr_drive: CheckBox
@@ -129,6 +134,12 @@ func _ready() -> void:
 	_multi = MultiplayerPage.new()
 	_multi.request.connect(_on_multi_request)
 	_add_page(stack, "multi", _multi)
+	_event = EventPage.new()
+	_event.request.connect(_on_event_request)
+	_add_page(stack, "event", _event)
+	_results = ResultsPage.new()
+	_results.request.connect(_on_results_request)
+	_add_page(stack, "results", _results)
 	_show_page("home")
 
 
@@ -429,6 +440,25 @@ func _on_single_request(what: String, arg) -> void:
 
 # --- Multiplayer ---------------------------------------------------------------------
 
+func _on_event_request(what: String, _arg) -> void:
+	match what:
+		"back":
+			back()
+		"drive":
+			action.emit("online_drive", null)
+
+
+func _on_results_request(what: String, arg) -> void:
+	match what:
+		"back":
+			back()
+		"open":
+			_event.race = null
+			_event.saved = arg
+			_event.refresh()
+			go("event")
+
+
 func _on_multi_request(what: String, arg) -> void:
 	match what:
 		"back":
@@ -439,6 +469,15 @@ func _on_multi_request(what: String, arg) -> void:
 			_single.host_mode = true
 			_single.refresh()
 			go("single")
+		"event":
+			_event.race = _multi.race
+			_event.saved = null
+			_event.refresh()
+			go("event")
+		"results":
+			_results.client = client
+			go("results")
+			_results.load_events()
 		_:
 			action.emit("online_" + what, arg)
 
@@ -446,8 +485,13 @@ func _on_multi_request(what: String, arg) -> void:
 ## The room being raced in (null when not in one).
 func set_online(race) -> void:
 	_multi.race = race
+	if _event.saved == null:
+		_event.race = race
 	if race != null and not race.changed.is_connected(_multi.refresh):
 		race.changed.connect(_multi.refresh)
+		race.changed.connect(func() -> void:
+			if _event.race == race:
+				_event.refresh())
 	_multi.refresh()
 
 
@@ -467,6 +511,7 @@ func _build_options(p: VBoxContainer) -> void:
 	_colour_button = _button("", func() -> void: action.emit("colour", null), r)
 	_scale_button = _button("", func() -> void: action.emit("vr_scale", null), r)
 	_fullscreen_button = _button("", func() -> void: action.emit("fullscreen", null), r)
+	_fps_button = _button("", func() -> void: action.emit("show_fps", null), r)
 	_size_label = _label("", 17, Color(0.6, 0.62, 0.66))
 	_size_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	p.add_child(_size_label)
@@ -569,6 +614,7 @@ func refresh(s: Dictionary) -> void:
 	_scale_button.text = "VR resolution: " + s.vr_scale
 	_sound_button.text = "Sound: " + s.volume
 	_fullscreen_button.text = "Fullscreen: %s (F11)" % ("On" if s.get("fullscreen", false) else "Off")
+	_fps_button.text = "FPS counter: %s" % ("On" if s.get("show_fps", false) else "Off")
 	_size_label.text = s.vr_size
 	if s.has("setup"):
 		_pages.setup.set_setup(s.setup)

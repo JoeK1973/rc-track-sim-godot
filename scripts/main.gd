@@ -1789,6 +1789,9 @@ func _host_room(cfg: Dictionary) -> void:
 		return
 	speed_class = cfg.speed_class
 	_enter_room(conn, my_name, cfg.track)
+	if cfg.get("meeting", false):
+		online.create_event()
+		menu.open_event()
 
 
 func _join_room(raw: String) -> void:

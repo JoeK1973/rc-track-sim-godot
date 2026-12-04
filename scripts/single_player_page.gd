@@ -19,6 +19,8 @@ var local_tracks: Array = []
 var prefs := {"source": "local", "mode": "open", "minutes": 5, "speed_class": "club"}
 ## Picking the track for an online room: Start becomes "Host room".
 var host_mode := false
+## ... for a race meeting: hosting opens straight into the meeting setup.
+var meeting := false
 
 var _online := {"mine": null, "public": null} # fetched lists (null = not yet)
 var _shown: Array = [] # tracks in the list, in order
@@ -155,8 +157,8 @@ func refresh() -> void:
 		_mode_buttons[key].set_pressed_no_signal(key == prefs.mode)
 	for key in _class_buttons:
 		_class_buttons[key].set_pressed_no_signal(key == prefs.speed_class)
-	_title.text = "Host a room: pick the track" if host_mode else "Single player"
-	_start.text = "Host room" if host_mode else "Start"
+	_title.text = ("Race meeting: pick the track" if meeting else "Host a room: pick the track") if host_mode else "Single player"
+	_start.text = ("Open the meeting" if meeting else "Host room") if host_mode else "Start"
 	_mode_row.visible = not host_mode
 	_minutes.text = "%d min" % int(prefs.minutes)
 	_minutes_row.modulate.a = 1.0 if prefs.mode == "timed" else 0.35
@@ -268,4 +270,4 @@ func _start_pressed() -> void:
 	var t = _selected_track()
 	if t == null:
 		return
-	request.emit("host" if host_mode else "start", {"track": t, "mode": prefs.mode, "minutes": int(prefs.minutes), "speed_class": prefs.speed_class})
+	request.emit("host" if host_mode else "start", {"track": t, "mode": prefs.mode, "minutes": int(prefs.minutes), "speed_class": prefs.speed_class, "meeting": host_mode and meeting})

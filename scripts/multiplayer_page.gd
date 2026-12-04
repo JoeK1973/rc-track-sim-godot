@@ -4,7 +4,8 @@
 ## start, standings and results. A page of the in-app menu (desktop and VR).
 extends VBoxContainer
 
-## "back", "sign_in", "host" (pick a track to host on), "join" (code),
+## "back", "sign_in", "host" (pick a track to host on), "host_meeting" (the
+## same, opening straight into race meeting setup), "join" (code),
 ## "leave", "start_race", "laps" (n), "lobby", "drive", "event" (the race
 ## event page), "results" (saved race events)
 signal request(what: String, arg)
@@ -30,6 +31,8 @@ var _signed_out: Label
 var _sign_in: Button
 var _host: Button
 var _code: LineEdit
+var _meeting: Button
+var _meeting_hint: Label
 var _join: Button
 var _status: Label
 var _room_code: Label
@@ -69,6 +72,10 @@ func _ready() -> void:
 	_sign_in = _button("Sign in…", func() -> void: request.emit("sign_in", null), _row(_out))
 	_host = _button("Host a room…", func() -> void: request.emit("host", null), _row(_out))
 	_host.custom_minimum_size = Vector2(300, 56)
+	_meeting = _button("Host a race meeting…", func() -> void: request.emit("host_meeting", null), _host.get_parent())
+	_meeting.custom_minimum_size = Vector2(300, 56)
+	_meeting_hint = _label("A race meeting runs heats, qualifying and A to Z finals. Pick the track and the room opens at once with its code to give your drivers; set up the meeting while they join.", 17, DIM)
+	_out.add_child(_meeting_hint)
 	var j := _row(_out)
 	_code = LineEdit.new()
 	_code.placeholder_text = "Room code"
@@ -205,6 +212,9 @@ func refresh() -> void:
 		_sign_in.visible = not signed_in
 		_host.visible = signed_in
 		_host.disabled = busy
+		_meeting.visible = signed_in
+		_meeting.disabled = busy
+		_meeting_hint.visible = signed_in
 		_code.editable = signed_in and not busy
 		_status.text = "Working…" if busy and error == "" else error
 		_results.visible = signed_in

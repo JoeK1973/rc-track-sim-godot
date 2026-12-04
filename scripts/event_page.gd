@@ -19,6 +19,7 @@ var saved = null # a stored event to show (results view), when not in a room
 
 var _title: Label
 var _sub: Label
+var _room: Label # the room code, while in a live room
 var _content: VBoxContainer
 var _break_label: Label
 var _key := ""
@@ -34,6 +35,8 @@ func _ready() -> void:
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(_title)
 	_button("Back", func() -> void: request.emit("back", null), top)
+	_room = _label("", 30, ACCENT)
+	add_child(_room)
 	_sub = _label("", 19, DIM)
 	add_child(_sub)
 	var scroll := ScrollContainer.new()
@@ -172,6 +175,9 @@ func refresh() -> void:
 	if not is_node_ready():
 		return
 	var ev = _ev()
+	_room.visible = race != null
+	if race != null:
+		_room.text = "Room %s   ·   give your drivers this code" % race.connection.code if _host() else "Room %s" % race.connection.code
 	var key := JSON.stringify([ev, race.phase if race != null else "", _host(), race.players.keys() if race != null else []])
 	if key == _key:
 		return

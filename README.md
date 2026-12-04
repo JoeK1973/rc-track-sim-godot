@@ -72,6 +72,9 @@ their own rc-track-sim account.
   and class, then **Host room**. You get a 6-character room code and the
   website invite link (**Copy invite link**). Until the race starts everyone
   drives the track freely.
+- **Host a race meeting…** does the same, then opens straight into the race
+  event setup with the room code at the top, so drivers can join while you
+  set up the meeting (they're entered as they arrive).
 - **Join**: type a room code. The room's track comes with it.
 - **Lobby**: drivers and how their connections are getting on; the host sets
   the laps (3–20) and presses **Start race**. Everyone is put on a staggered

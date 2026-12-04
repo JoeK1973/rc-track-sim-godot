@@ -310,6 +310,7 @@ func _build_home(p: VBoxContainer) -> void:
 	p.add_child(col)
 	_big_button("Single player", func() -> void:
 		_single.host_mode = false
+		_single.meeting = false
 		_single.refresh()
 		go("single"), col)
 	_big_button("Multiplayer", func() -> void: go("multi"), col)
@@ -465,8 +466,9 @@ func _on_multi_request(what: String, arg) -> void:
 			back()
 		"sign_in":
 			go("signin")
-		"host":
+		"host", "host_meeting":
 			_single.host_mode = true
+			_single.meeting = what == "host_meeting"
 			_single.refresh()
 			go("single")
 		"event":
@@ -493,6 +495,14 @@ func set_online(race) -> void:
 			if _event.race == race:
 				_event.refresh())
 	_multi.refresh()
+
+
+## A race meeting was just hosted: straight to its setup (Back is the room).
+func open_event() -> void:
+	_event.race = _multi.race
+	_event.saved = null
+	_event.refresh()
+	go("event")
 
 
 ## While hosting or joining: busy, and the error if it failed.

@@ -20,6 +20,8 @@ const LIVERY_BASES := {"blaze": Color("#1f56d1"), "venom": Color("#2bd13e"), "si
 var livery := "blaze"
 var _body_material: StandardMaterial3D
 var _body_atlas := true # the converted body (atlas) rather than the Blender one
+var _touring := false # the touring car model (touring_car.glb)
+var _touring_blaze: Texture2D # its own body texture (the blaze livery)
 var front_pivots: Array[Node3D] = []
 var spinners: Array[Node3D] = []
 
@@ -45,7 +47,10 @@ func _ready() -> void:
 	wing_lexan.render_priority = 2
 
 	var car := Assets.scene("res://assets/models/car.glb")
-	var converted := Assets.scene("res://assets/models/car_body.glb")
+	# The touring car (website tools/blender/convert_touring_car.py) is
+	# preferred: body only, plus the wheel pivots WheelFR/FL/RR/RL.
+	var touring := Assets.scene("res://assets/models/touring_car.glb")
+	var converted := Assets.scene("res://assets/models/car_body.glb") if touring == null else null
 	if car == null:
 		push_error("car.glb missing")
 		return
@@ -54,7 +59,30 @@ func _ready() -> void:
 	# Body: the converted body (car_body.glb) with the livery atlas is
 	# preferred; the Blender-built body (car.glb) stands in if it's missing.
 	var body: Node3D = null
-	if converted != null:
+	var wheel_points := {}
+	if touring != null:
+		body = touring.find_child("Body", true, false) as Node3D
+		if body != null:
+			for n in ["WheelFR", "WheelFL", "WheelRR", "WheelRL"]:
+				var point := touring.find_child(n, true, false) as Node3D
+				if point != null:
+					wheel_points[n] = point.position
+			var mi := Assets.meshes(body)[0] as MeshInstance3D
+			var source := Assets.surface_material(mi, 0) as StandardMaterial3D
+			var m := (source.duplicate() if source != null else StandardMaterial3D.new()) as StandardMaterial3D
+			# Painted Lexan: the model's metalness map reads as chrome.
+			m.metallic_texture = null
+			m.metallic = 0.05
+			m.clearcoat_enabled = true
+			m.clearcoat = 1.0
+			m.clearcoat_roughness = 0.06
+			m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			_touring_blaze = m.albedo_texture
+			_body_material = m
+			_touring = true
+			for mesh in Assets.meshes(body):
+				(mesh as MeshInstance3D).material_override = m
+	if body == null and converted != null:
 		body = converted.find_child("Body", true, false) as Node3D
 		if body != null:
 			var m := paint.duplicate() as StandardMaterial3D
@@ -70,7 +98,7 @@ func _ready() -> void:
 	set_livery(livery)
 	_adopt(body)
 
-	for part_name in ["Chassis", "Wing"]:
+	for part_name in ([] if _touring else ["Chassis", "Wing"]):
 		var part := car.find_child(part_name, true, false) as Node3D
 		if part == null:
 			continue
@@ -94,9 +122,11 @@ func _ready() -> void:
 		[-CarPhysics.CAR_B, WHEEL_TRACK, false],
 		[-CarPhysics.CAR_B, -WHEEL_TRACK, false],
 	]
-	for place in places:
+	var point_names := ["WheelFR", "WheelFL", "WheelRR", "WheelRL"]
+	for i in places.size():
+		var place: Array = places[i]
 		var pivot := Node3D.new()
-		pivot.position = Vector3(place[0], CarPhysics.WHEEL_RADIUS, place[1])
+		pivot.position = wheel_points.get(point_names[i], Vector3(place[0], CarPhysics.WHEEL_RADIUS, place[1]))
 		var spinner := Node3D.new()
 		var wheel := Node3D.new()
 		if place[1] < 0:
@@ -115,6 +145,8 @@ func _ready() -> void:
 	car.free()
 	if converted != null:
 		converted.free()
+	if touring != null:
+		touring.free()
 
 	_add_contact_shadow()
 
@@ -185,6 +217,11 @@ func _add_contact_shadow() -> void:
 func set_livery(id: String) -> void:
 	livery = id if LIVERY_BASES.has(id) else "blaze"
 	if _body_material == null:
+		return
+	if _touring:
+		var tex: Texture2D = _touring_blaze if livery == "blaze" else Assets.texture("res://assets/textures/livery/touring_%s.jpg" % livery)
+		_body_material.albedo_texture = tex if tex != null else _touring_blaze
+		_body_material.metallic = 0.55 if livery == "silver" else 0.05
 		return
 	var file := ("body_atlas_%s.png" if _body_atlas else "body_livery_%s.png") % livery
 	var tex := Assets.texture("res://assets/textures/livery/" + file)

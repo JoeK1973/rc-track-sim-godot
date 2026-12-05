@@ -50,6 +50,7 @@ var right_ctrl: XRController3D
 var vr_hud: Label3D
 var hud: Label
 var fps_label: Label # the FPS counter (Options → Graphics), top right over everything
+var vr_fps: Label3D # the same in the headset: fixed to the view, up and to the right
 var _fps_timer := 0.0
 var toast_label: Label
 var help_label: Label
@@ -378,9 +379,18 @@ func _update_fps(delta: float) -> void:
 		return
 	fps_label.visible = settings.show_fps
 	_fps_timer += delta
+	if vr_fps != null:
+		# The rig shrinks the player in the chase/onboard cameras: keep the
+		# readout the same size and distance in view whatever the scale.
+		vr_fps.visible = in_vr and settings.show_fps
+		var k: float = origin.world_scale
+		vr_fps.position = Vector3(0.16, 0.13, -0.6) * k
+		vr_fps.scale = Vector3.ONE * k
 	if settings.show_fps and _fps_timer >= 0.25:
 		_fps_timer = 0.0
 		fps_label.text = "%d FPS" % roundi(Engine.get_frames_per_second())
+		if vr_fps != null:
+			vr_fps.text = fps_label.text
 
 
 func _toggle_fullscreen() -> void:
@@ -526,6 +536,15 @@ func _build_scene_graph() -> void:
 	vr_hud.no_depth_test = true
 	vr_hud.visible = false
 	origin.add_child(vr_hud)
+	vr_fps = Label3D.new()
+	vr_fps.font_size = 40
+	vr_fps.pixel_size = 0.0008
+	vr_fps.outline_size = 8
+	vr_fps.modulate = Color(0.55, 1.0, 0.55)
+	vr_fps.no_depth_test = true
+	vr_fps.render_priority = 10
+	vr_fps.visible = false
+	xr_cam.add_child(vr_fps)
 
 
 	var fps_layer := CanvasLayer.new()
@@ -1863,7 +1882,7 @@ func _update_hud() -> void:
 	var line := _session_text()
 	hud.text = "%s%s\n%.0f km/h   %s   %s camera%s" % [line + "   " if line != "" else "", timing, speed, CarPhysics.SPEED_CLASSES[speed_class].label,
 		CAMERA_LABELS[camera_mode], "   VR" if in_vr else ""]
-	vr_hud.text = ("%d FPS\n" % roundi(Engine.get_frames_per_second()) if settings.show_fps else "") + "%s%.0f km/h\n%s\nBest %s" % [line + "\n" if line != "" else "", speed, _format_time(current), _format_time(best_lap)]
+	vr_hud.text = "%s%.0f km/h\n%s\nBest %s" % [line + "\n" if line != "" else "", speed, _format_time(current), _format_time(best_lap)]
 
 
 # --- Racing line on the carpet ------------------------------------------------------------

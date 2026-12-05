@@ -434,6 +434,17 @@ step count per frame is exactly the web sim's at any headset refresh rate.
 - Textures are imported with mipmaps (Godot only switches 2D-imported images
   to 3D settings automatically in the editor); without them distant
   brickwork breaks up, especially in the headset.
+- **Carpet and walls** go further than the web sim (`assets/shaders/carpet.gdshader`,
+  `hall_wall.gdshader`). The carpet adds needle-punch fibre detail for close-ups
+  (`carpet_fibre*.png`, made by `tools/make_carpet_fibres.gd`), a slightly different
+  shade on each 2 m roll with a fine seam gap, and a soft sheen. On tracks with a
+  start line it also adds darker, smoother rubber along the racing line. That line
+  is the AI's, worked out with the distance field on its thread
+  (`scripts/carpet_wear.gd`). The walls get uneven paint, grime and scuffs along
+  the bottom, streaks under the roof and a blue painted band up to 1.2 m. Banners,
+  radiators, fire extinguishers, notice boards and a clock dress them. The fibre
+  textures are trilinear, not anisotropic: they have faded into their mipmaps where
+  anisotropy would show, and it cost 0.2 ms more.
 - **Body roll** visual is applied about the car's own long axis (the web sim
   rotates about the world X axis, which only looks right when heading along X).
 - **Livery**: the five website liveries are baked to PNG from the web code

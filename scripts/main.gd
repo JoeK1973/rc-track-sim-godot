@@ -23,6 +23,7 @@ const Designer = preload("res://scripts/designer/designer.gd")
 const DesignStore = preload("res://scripts/designer/design_store.gd")
 const Ghost = preload("res://scripts/ghost.gd")
 const Ai = preload("res://scripts/ai_driver.gd")
+const CarpetWear = preload("res://scripts/carpet_wear.gd")
 
 const PHYSICS_DT := 1.0 / 500.0
 const ROSTRUM_HEIGHT := HallBuilder.ROSTRUM_HEIGHT
@@ -171,6 +172,8 @@ var ghost_on := false
 var ai_cars: Array = [] # Ai.AiDriver, in a race against the computer
 var ai_line = null # Ai.RacingLine for the current track
 var ai_line_built = null # the built track it was traced on
+var carpet_material: ShaderMaterial
+var _wear_image: Image # made on the field thread, applied when it's joined
 var ai_tick := 0
 var race_laps := 0 # laps in a race against the computer
 var record_track := "" # a website track's id while its lap records count
@@ -1002,12 +1005,14 @@ func _build_world(track: Dictionary) -> void:
 
 	# Distance to the nearest barrier everywhere, for the marshal (on a thread).
 	field = LaneLine.new()
+	# Then the racing line, and the rubber it lays on the carpet.
 	field_thread = Thread.new()
-	field_thread.start(field.build.bind(built.segments, built.circles, track_length, track_width))
+	field_thread.start(_build_field_and_line.bind(built, track_length, track_width))
 
 	var banner: String = track.name.strip_edges().to_upper() if track.name.strip_edges() != "" else "RC TRACK SIM"
 	var builder := HallBuilder.new()
 	builder.build(world, built, track_length, track_width, rostrum_side, banner)
+	carpet_material = builder.carpet_material
 	placement = builder.rostrum
 	var hb: Dictionary = builder.bounds
 
@@ -1075,6 +1080,11 @@ func _apply_ground_occlusion(ground: Array[MeshInstance3D], tex: Texture2D, b: D
 	for mi in ground:
 		if not is_instance_valid(mi):
 			return
+		if mi.material_override is ShaderMaterial: # the race carpet
+			var sm := mi.material_override as ShaderMaterial
+			sm.set_shader_parameter("ao_tex", tex)
+			sm.set_shader_parameter("ao_rect", Vector4(b.minX, b.minZ, size_x, size_z))
+			continue
 		var mat := mi.material_override as StandardMaterial3D
 		mat.ao_enabled = true
 		mat.ao_texture = tex
@@ -1086,10 +1096,32 @@ func _apply_ground_occlusion(ground: Array[MeshInstance3D], tex: Texture2D, b: D
 		mat.uv2_offset = Vector3(-b.minX / size_x, 0.0, -b.minZ / size_z)
 
 
+## On the field thread: the marshal's distance field, then (with a start
+## line) the racing line and the carpet rubber along it.
+func _build_field_and_line(b, length: float, width: float) -> void:
+	field.build(b.segments, b.circles, length, width)
+	if not b.has_start_line:
+		return
+	var line := Ai.RacingLine.new()
+	line.build(field, b)
+	ai_line = line
+	ai_line_built = b
+	_wear_image = CarpetWear.bake(line, HallBuilder.carpet_area(length, width))
+
+
 func _join_field_thread() -> void:
 	if field_thread != null and field_thread.is_started():
 		field_thread.wait_to_finish()
 	field_thread = null
+	if _wear_image != null and carpet_material != null:
+		carpet_material.set_shader_parameter("groove_tex", ImageTexture.create_from_image(_wear_image))
+		carpet_material.set_shader_parameter("groove_rect", _rect_vec(HallBuilder.carpet_area(track_length, track_width)))
+		carpet_material.set_shader_parameter("groove_strength", 1.0)
+	_wear_image = null
+
+
+static func _rect_vec(r: Rect2) -> Vector4:
+	return Vector4(r.position.x, r.position.y, r.size.x, r.size.y)
 
 
 # --- Car ------------------------------------------------------------------------
@@ -1152,6 +1184,9 @@ func _cycle_camera() -> void:
 # --- Main loop --------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	# Pick up the distance field (and carpet rubber) when the thread is done.
+	if field_thread != null and field_thread.is_started() and not field_thread.is_alive():
+		_join_field_thread()
 	_update_fps(delta)
 	if built == null or car == null:
 		return

@@ -16,6 +16,8 @@ const ROSTRUM_RAIL_HEIGHT := 1.0
 const HALL_HEIGHT := 7.5
 const FLOOR_TILE := 1.7
 const CARPET_TILE := 2.0
+## Metres covered by one tile of the carpet's fibre detail.
+const FIBRE_TILE := 0.25
 const BLOCK_W := 0.44
 const BLOCK_H := 0.215
 ## Barrier beam cross-section (m): square foam wrapped in tape.
@@ -37,6 +39,15 @@ var bounds := {}
 var rostrum := {}
 ## The hall floor and the race carpet (they get the baked ground occlusion).
 var ground: Array[MeshInstance3D] = []
+## The race carpet's shader material and the area it covers (x, z), for the
+## racing-line rubber.
+var carpet_material: ShaderMaterial
+var carpet_rect := Rect2()
+
+
+## The race carpet's area (x, z): the track plus 0.45 m all round.
+static func carpet_area(track_length: float, track_width: float) -> Rect2:
+	return Rect2(-0.45, -0.45, track_length + 0.9, track_width + 0.9)
 
 
 func build(parent: Node3D, track, track_length: float, track_width: float, rostrum_side: String, banner_text: String) -> Node3D:
@@ -105,19 +116,19 @@ func build(parent: Node3D, track, track_length: float, track_width: float, rostr
 		[hall_d, bounds.maxX, cz, -PI / 2],
 	]
 	var skirting_mat := _plain(Color8(0x3b, 0x3f, 0x45), 0.7)
+	var wall_shader: Shader = load("res://assets/shaders/hall_wall.gdshader")
 	for wall in walls:
 		var length: float = wall[0]
-		var mat := StandardMaterial3D.new()
-		mat.albedo_texture = Assets.texture(TEX + "wall/wall_diff.jpg")
-		mat.albedo_color = Color(1.3, 1.27, 1.2).linear_to_srgb() # lighter, warmer paint (linear factor, as in three.js)
-		# Ambient occlusion multiplied into the colour, as the web sim does.
-		mat.detail_enabled = true
-		mat.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
-		mat.detail_albedo = Assets.texture(TEX + "wall/wall_ao.jpg")
-		mat.normal_enabled = true
-		mat.normal_texture = Assets.texture(TEX + "wall/wall_nor_gl.jpg")
-		mat.roughness = 0.85
-		mat.uv1_scale = Vector3(length / tile_w, HALL_HEIGHT / tile_h, 1)
+		# Photo blocks with ambient occlusion multiplied in (as the web sim
+		# does), aged and dirtied in world space: see hall_wall.gdshader.
+		var mat := ShaderMaterial.new()
+		mat.shader = wall_shader
+		mat.set_shader_parameter("albedo_tex", Assets.texture(TEX + "wall/wall_diff.jpg"))
+		mat.set_shader_parameter("ao_tex", Assets.texture(TEX + "wall/wall_ao.jpg"))
+		mat.set_shader_parameter("normal_tex", Assets.texture(TEX + "wall/wall_nor_gl.jpg"))
+		mat.set_shader_parameter("macro_noise", _macro_noise())
+		mat.set_shader_parameter("uv_scale", Vector2(length / tile_w, HALL_HEIGHT / tile_h))
+		mat.set_shader_parameter("wall_height", HALL_HEIGHT)
 		var quad := QuadMesh.new()
 		quad.size = Vector2(length, HALL_HEIGHT)
 		var mi := _mesh(hall, quad, mat, Vector3(wall[1], HALL_HEIGHT / 2, wall[2]))
@@ -215,6 +226,7 @@ func build(parent: Node3D, track, track_length: float, track_width: float, rostr
 	_box(hall, door_mat, Vector3(0.05, 2.1, 0.88), Vector3(bounds.minX + 0.09, 1.05, door_z - 0.45))
 	_box(hall, door_mat, Vector3(0.05, 2.1, 0.88), Vector3(bounds.minX + 0.09, 1.05, door_z + 0.45))
 	_box(hall, exit_mat, Vector3(0.04, 0.16, 0.42), Vector3(bounds.minX + 0.08, 2.5, door_z))
+	_build_wall_dressing(rng, door_z)
 
 	# Blue crash mats against the far long wall.
 	var mat_mat := _plain(Color8(0x1d, 0x3f, 0x9e), 0.8)
@@ -256,17 +268,24 @@ func build(parent: Node3D, track, track_length: float, track_width: float, rostr
 			_box(hall, top_mat, Vector3(1.8, 0.04, 0.75), Vector3(x, 0.74, pit_z), true)
 
 	# Race carpet ------------------------------------------------------------
-	var carpet_w := track_length + 0.9
-	var carpet_d := track_width + 0.9
-	var carpet_mat := StandardMaterial3D.new()
-	carpet_mat.albedo_texture = Assets.texture(TEX + "carpet/carpet_diff.jpg")
-	carpet_mat.albedo_color = Color(1.8, 1.8, 1.8).linear_to_srgb() # the baked colour is a touch dark
-	carpet_mat.normal_enabled = true
-	carpet_mat.normal_texture = Assets.texture(TEX + "carpet/carpet_nor_gl.jpg")
-	carpet_mat.normal_scale = 0.8
-	carpet_mat.roughness = 0.9
-	carpet_mat.uv1_scale = Vector3(carpet_w / CARPET_TILE, carpet_d / CARPET_TILE, 1)
-	carpet_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	carpet_rect = carpet_area(track_length, track_width)
+	var carpet_w := carpet_rect.size.x
+	var carpet_d := carpet_rect.size.y
+	# Photo colour, fibre detail, rubbered-in racing line (added once the
+	# line is worked out), roll shading and seams: see carpet.gdshader.
+	var carpet_mat := ShaderMaterial.new()
+	carpet_mat.shader = load("res://assets/shaders/carpet.gdshader")
+	carpet_mat.set_shader_parameter("albedo_tex", Assets.texture(TEX + "carpet/carpet_diff.jpg"))
+	carpet_mat.set_shader_parameter("normal_tex", Assets.texture(TEX + "carpet/carpet_nor_gl.jpg"))
+	carpet_mat.set_shader_parameter("fibre_tex", Assets.texture(TEX + "carpet/carpet_fibre.png"))
+	carpet_mat.set_shader_parameter("fibre_nor", Assets.texture(TEX + "carpet/carpet_fibre_nor.png"))
+	carpet_mat.set_shader_parameter("macro_noise", _macro_noise())
+	carpet_mat.set_shader_parameter("brightness", 1.8) # the baked colour is a touch dark
+	carpet_mat.set_shader_parameter("photo_tile", CARPET_TILE)
+	carpet_mat.set_shader_parameter("fibre_tile", FIBRE_TILE)
+	carpet_mat.set_shader_parameter("roll_origin", -0.45)
+	carpet_mat.set_shader_parameter("roll_width", 2.0)
+	carpet_material = carpet_mat
 	var carpet := PlaneMesh.new()
 	carpet.size = Vector2(carpet_w, carpet_d)
 	ground.append(_mesh(hall, carpet, carpet_mat, Vector3(track_length / 2, 0, track_width / 2)))
@@ -670,7 +689,183 @@ func _build_rostrum(placement: Dictionary, bay: Node3D, steps: Node3D, banner_te
 	group.add_child(label)
 
 
+## Things on the walls so they don't read as bare blockwork: club banners up
+## high, radiators, fire extinguishers with their signs, notice boards and a
+## clock. Each wall gets a frame with x along it, y up and +z into the hall.
+func _build_wall_dressing(rng: RandomNumberGenerator, door_z: float) -> void:
+	var hall_w: float = bounds.maxX - bounds.minX
+	var hall_d: float = bounds.maxZ - bounds.minZ
+	var cx: float = (bounds.minX + bounds.maxX) / 2.0
+	var cz: float = (bounds.minZ + bounds.maxZ) / 2.0
+	var long_walls := [_wall_frame(Vector3(cx, 0, bounds.minZ), 0.0), _wall_frame(Vector3(cx, 0, bounds.maxZ), PI)]
+
+	# Vinyl banners, high on the long walls.
+	var banners := [
+		["CLUB RACE DAY", Color8(0x16, 0x2d, 0x6b), Color.WHITE],
+		["1/10 ELECTRIC TOURING", Color8(0xc8, 0x1e, 0x1e), Color.WHITE],
+		["NO FOOD OR DRINK ON THE CARPET", Color8(0xf2, 0xc2, 0x1b), Color8(0x14, 0x14, 0x14)],
+		["MARSHALS: STAY ALERT", Color8(0xee, 0xee, 0xea), Color8(0x1c, 0x2f, 0x5e)],
+		["TRANSPONDERS ON  ·  BATTERIES IN BAGS", Color8(0x1f, 0x6b, 0x3a), Color.WHITE],
+		["JUNIOR TRAINING SATURDAYS", Color8(0x2a, 0x2c, 0x30), Color8(0xff, 0xb0, 0x66)],
+	]
+	var b := rng.randi() % banners.size()
+	for wall in long_walls:
+		var count := maxi(1, int(hall_w / 6.5))
+		for i in count:
+			var spec: Array = banners[b % banners.size()]
+			b += 1
+			var u := -hall_w / 2.0 + hall_w * (i + 0.5) / count + rng.randf_range(-0.6, 0.6)
+			_banner(wall, spec[0], spec[1], spec[2], Vector3(u, 3.45 + rng.randf_range(-0.15, 0.15), 0.012))
+
+	# Radiators along the long walls (not behind the crash mats).
+	var rad_mat := _plain(Color8(0xec, 0xec, 0xe8), 0.45)
+	var pipe_mat := _plain(Color8(0xd8, 0xd8, 0xd4), 0.4, 0.2)
+	var fins := BoxMesh.new()
+	fins.size = Vector3(0.012, 0.56, 0.05)
+	for w in long_walls.size():
+		var wall: Node3D = long_walls[w]
+		var count := maxi(2, int(hall_w / 4.5))
+		for i in count:
+			var u := -hall_w / 2.0 + hall_w * (i + 0.5) / count
+			var world_x: float = cx + (u if w == 0 else -u)
+			if w == 1 and world_x > bounds.maxX - 5.8 and world_x < bounds.maxX - 1.2:
+				continue
+			_box(wall, rad_mat, Vector3(1.2, 0.6, 0.03), Vector3(u, 0.5, 0.045))
+			var xforms: Array = []
+			for f in 24:
+				xforms.append(Transform3D(Basis(), Vector3(u - 0.575 + f * 0.05, 0.5, 0.075)))
+			_multimesh(wall, fins, rad_mat, xforms, false)
+			_tube(wall, pipe_mat, 0.011, Vector3(u - 0.66, 0.0, 0.06), Vector3(u - 0.66, 0.26, 0.06))
+			_tube(wall, pipe_mat, 0.011, Vector3(u + 0.66, 0.0, 0.06), Vector3(u + 0.66, 0.26, 0.06))
+
+	# End walls: extinguishers by the doors, notice boards, a clock.
+	var west := _wall_frame(Vector3(bounds.minX, 0, cz), PI / 2)
+	var east := _wall_frame(Vector3(bounds.maxX, 0, cz), -PI / 2)
+	# In the west frame x runs towards -z, so the doors are at u = cz - door_z.
+	var door_u := cz - door_z
+	_extinguisher(west, door_u - 1.5)
+	_extinguisher(east, hall_d * 0.3)
+	_notice_board(west, door_u - 3.0 if door_u - 3.0 > -hall_d / 2.0 + 1.0 else hall_d * 0.25, rng)
+	_notice_board(east, -hall_d * 0.28, rng)
+	_clock(west, Vector3(0.0, 4.75, 0.03))
+
+
+func _wall_frame(pos: Vector3, yaw: float) -> Node3D:
+	var n := Node3D.new()
+	n.position = pos
+	n.rotation.y = yaw
+	hall.add_child(n)
+	return n
+
+
+func _banner(wall: Node3D, text: String, colour: Color, ink: Color, pos: Vector3) -> void:
+	# Letters about 0.3 m tall, smaller if that would make it too long.
+	var font := ThemeDB.fallback_font
+	var text_w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 96).x
+	var px := minf(0.0032, 3.8 / text_w)
+	var w := maxf(1.8, text_w * px + 0.45)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(w, 0.66)
+	_mesh(wall, quad, _plain(colour, 0.75), pos, false)
+	# Eyelets in the corners.
+	var eyelet := _plain(Color8(0xc0, 0xc4, 0xc8), 0.3, 0.8)
+	for sx in [-1.0, 1.0]:
+		for sy in [-1.0, 1.0]:
+			_box(wall, eyelet, Vector3(0.025, 0.025, 0.004), pos + Vector3(sx * (w / 2.0 - 0.05), sy * 0.28, 0.002))
+	var label := Label3D.new()
+	label.text = text
+	label.font = font
+	label.font_size = 96
+	label.pixel_size = px
+	label.outline_size = 0
+	label.modulate = ink
+	label.shaded = true
+	label.double_sided = false
+	label.position = pos + Vector3(0, 0, 0.004)
+	label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	wall.add_child(label)
+
+
+func _extinguisher(wall: Node3D, u: float) -> void:
+	var red := _plain(Color8(0xc4, 0x16, 0x16), 0.35)
+	var black := _plain(Color8(0x1a, 0x1a, 0x1a), 0.5)
+	var body := CylinderMesh.new()
+	body.top_radius = 0.075
+	body.bottom_radius = 0.075
+	body.height = 0.5
+	_mesh(wall, body, red, Vector3(u, 0.55, 0.09), false)
+	var head := CylinderMesh.new()
+	head.top_radius = 0.025
+	head.bottom_radius = 0.04
+	head.height = 0.08
+	_mesh(wall, head, black, Vector3(u, 0.84, 0.09), false)
+	_box(wall, black, Vector3(0.06, 0.08, 0.02), Vector3(u, 0.62, 0.01))
+	# The sign above it.
+	_box(wall, red, Vector3(0.24, 0.3, 0.004), Vector3(u, 1.45, 0.003))
+	var label := Label3D.new()
+	label.text = "FIRE\nEXTINGUISHER"
+	label.font_size = 32
+	label.pixel_size = 0.0008
+	label.outline_size = 0
+	label.shaded = true
+	label.double_sided = false
+	label.position = Vector3(u, 1.45, 0.006)
+	wall.add_child(label)
+
+
+func _notice_board(wall: Node3D, u: float, rng: RandomNumberGenerator) -> void:
+	var frame := _plain(Color8(0x8a, 0x8f, 0x96), 0.4, 0.5)
+	var cork := _plain(Color8(0xa8, 0x7e, 0x55), 0.95)
+	_box(wall, frame, Vector3(1.24, 0.94, 0.02), Vector3(u, 1.6, 0.01))
+	_box(wall, cork, Vector3(1.18, 0.88, 0.02), Vector3(u, 1.6, 0.013))
+	var papers := [Color8(0xf6, 0xf6, 0xf2), Color8(0xfa, 0xf0, 0xa8), Color8(0xd8, 0xe8, 0xf6), Color8(0xf6, 0xd6, 0xd6)]
+	for i in 7:
+		var p := QuadMesh.new()
+		p.size = Vector2(0.21, 0.297) if rng.randf() < 0.7 else Vector2(0.297, 0.21)
+		var mi := _mesh(wall, p, _plain(papers[rng.randi() % papers.size()], 0.9),
+			Vector3(u + rng.randf_range(-0.45, 0.45), 1.6 + rng.randf_range(-0.27, 0.27), 0.0245 + i * 0.0004), false)
+		mi.rotation.z = rng.randf_range(-0.06, 0.06)
+
+
+func _clock(wall: Node3D, pos: Vector3) -> void:
+	var rim := CylinderMesh.new()
+	rim.top_radius = 0.2
+	rim.bottom_radius = 0.2
+	rim.height = 0.04
+	_mesh(wall, rim, _plain(Color8(0x22, 0x22, 0x24), 0.4), pos, false).rotation.x = PI / 2
+	var face := CylinderMesh.new()
+	face.top_radius = 0.18
+	face.bottom_radius = 0.18
+	face.height = 0.042
+	_mesh(wall, face, _plain(Color8(0xf4, 0xf4, 0xf0), 0.6), pos, false).rotation.x = PI / 2
+	var hand := _plain(Color8(0x14, 0x14, 0x14), 0.5)
+	# Ten to two.
+	for h in [[0.12, deg_to_rad(60.0), 0.012], [0.16, deg_to_rad(-60.0), 0.008]]:
+		var bh := _box(wall, hand, Vector3(h[2], h[0], 0.004), pos + Vector3(0, 0, 0.024))
+		bh.rotation.z = h[1]
+		bh.translate_object_local(Vector3(0, h[0] / 2.0, 0))
+
+
 # --- Building blocks ---------------------------------------------------------
+
+## Soft, seamless noise for large-scale unevenness (carpet patches, wall
+## staining), shared by everything that uses it.
+static var _noise_tex: NoiseTexture2D
+static func _macro_noise() -> NoiseTexture2D:
+	if _noise_tex == null:
+		var noise := FastNoiseLite.new()
+		noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+		noise.frequency = 0.012
+		noise.fractal_octaves = 4
+		_noise_tex = NoiseTexture2D.new()
+		_noise_tex.width = 256
+		_noise_tex.height = 256
+		_noise_tex.seamless = true
+		_noise_tex.normalize = true
+		_noise_tex.generate_mipmaps = true
+		_noise_tex.noise = noise
+	return _noise_tex
+
 
 func _plain(colour: Color, roughness: float, metallic := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()

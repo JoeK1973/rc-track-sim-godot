@@ -504,7 +504,7 @@ static func step_car(car: State, throttle_in_raw: float, brake_raw: float, steer
 	if front_now.peak <= 1e-6:
 		steer_limit = max_steer
 	var target_steer := clampf(steer_in, -1.0, 1.0) * steer_limit
-	var servo_rate := 6.5 # rad/s
+	var servo_rate := 15.0 # rad/s: a Savox SC-1252MG, 0.07 s/60° at 6 V
 	car.steer += clampf(target_steer - car.steer, -servo_rate * dt, servo_rate * dt)
 	var delta := car.steer
 

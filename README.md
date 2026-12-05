@@ -395,7 +395,8 @@ to regenerate `data/setup_fields.json`.
   loads the springs really carry. Grip is set for club carpet: about 2.1 g
   steady cornering (with club punch, an expert's 8.7 s on Frome Track 4
   needs that). Off power the car stays settled rather than snapping round;
-  on power the rear squats and calms the steering. Barriers are
+  on power the front gives up some grip, so the car runs wide on exit as
+  a real one does. Steering uses a 0.07 s/60° servo. Barriers are
   solids with height (beams 66 mm, fence 180 mm), the car is a set of
   collision spheres (shell, bumper, wheels), and each contact is one
   depth-weighted impulse, so a square hit stays square. A car still on its

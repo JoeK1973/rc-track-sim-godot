@@ -330,7 +330,8 @@ static func derive(setup: Dictionary) -> Derived:
 	out.steerRate = float(s.steeringRate) / 100.0
 	# Off-power (lifting or braking) the car stays settled: at carpet grip a
 	# front that bit harder here snapped the car round on a lift.
-	out.gripF = PhaseGrip.new(_clamp_grip(_sum(f_mid)), _sum(f_on), -0.03 + _sum(f_off))
+	# On power the front pulls the car wide, as a real one does on exit.
+	out.gripF = PhaseGrip.new(_clamp_grip(_sum(f_mid)), -0.12 + _sum(f_on), -0.03 + _sum(f_off))
 	# The rear carries a little extra grip so the baseline car is stable.
 	# On power it squats onto the rear, which calms the steering a little.
 	out.gripR = PhaseGrip.new(_clamp_grip(0.025 + _sum(r_mid)), 0.04 + _sum(r_on), 0.025 + _sum(r_off))

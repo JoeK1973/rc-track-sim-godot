@@ -28,7 +28,7 @@ const STYLE_COLOURS := {"white": Color(0.95, 0.95, 0.95), "yellow": Color(1.0, 0
 
 const WIDTH := 0.05 # m
 const HEIGHT := 0.0025 # m above the carpet (clear of the rubber)
-const GRIP_G := 2.1 # cornering the plan allows (the car manages about 2.4 g)
+const GRIP_G := 1.85 # cornering the plan allows (the car manages about 2.1 g)
 const BRAKE_DECEL := 9.0 # m/s² the plan brakes at
 const COAST_SLOW := 0.6 # a corner is slow if its apex is under this share of the speed in
 const COAST_RUN := 2.0 # m of power before it that makes it worth a coast

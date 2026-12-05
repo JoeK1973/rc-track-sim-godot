@@ -14,10 +14,10 @@ const MIN_CLEAR := 0.14 # m from a barrier: room for half the car
 ## The car the line is optimised for: a quick club car (cornering g,
 ## braking m/s², standing pull m/s², top speed m/s) and how close to a
 ## barrier the line may go (half the car's width plus a little).
-const OPT_GRIP := 2.3
+const OPT_GRIP := 2.0
 const OPT_BRAKE := 9.0
-const OPT_DRIVE := 10.0
-const OPT_TOP := 14.3
+const OPT_DRIVE := 16.0
+const OPT_TOP := 14.9
 const OPT_MARGIN := 0.23
 ## Steering: how much of the line's bend to steer for up front, then per
 ## metre off the line and per radian of travel across it (at a standstill;
@@ -27,22 +27,22 @@ const STEER_OFF := 8.0
 const STEER_COURSE := 3.5
 const WHEELBASE := 0.257
 ## Cornering (g) past which the car starts to run wide or spin.
-const LIMIT_G := 2.2
+const LIMIT_G := 1.92
 
 ## How each level drives. Pairs are [the weakest driver, the best]: every
 ## computer driver gets an ability between the two, so a field has a spread.
-## grip: cornering the speed plan uses (g; the car manages about 2.4);
+## grip: cornering the speed plan uses (g; the car manages about 2.1);
 ## brake: m/s² the plan brakes at; line_noise: m they wander off the line;
 ## pace_noise: how much each corner's speed varies; mistake: chance of a
 ## proper mistake at a corner (in too hot, an apex missed, a lift) and
 ## mistake_size: how big. On Frome Track 4 (club cars) the levels lap at
 ## about 12-13 s, 10.5 s and 9-9.5 s; an expert human does 8.7.
 const SKILLS := {
-	"easy": {"label": "Easy", "grip": [0.9, 1.05], "brake": [3.5, 4.5], "line_noise": [0.09, 0.06],
+	"easy": {"label": "Easy", "grip": [0.8, 0.92], "brake": [3.5, 4.5], "line_noise": [0.09, 0.06],
 		"pace_noise": [0.06, 0.045], "mistake": [0.22, 0.14], "mistake_size": [0.3, 0.22]},
-	"medium": {"label": "Medium", "grip": [1.4, 1.6], "brake": [5.5, 6.5], "line_noise": [0.055, 0.04],
+	"medium": {"label": "Medium", "grip": [1.2, 1.36], "brake": [5.5, 6.5], "line_noise": [0.055, 0.04],
 		"pace_noise": [0.04, 0.03], "mistake": [0.12, 0.07], "mistake_size": [0.22, 0.15]},
-	"hard": {"label": "Hard", "grip": [1.95, 2.1], "brake": [8.0, 9.0], "line_noise": [0.035, 0.012],
+	"hard": {"label": "Hard", "grip": [1.66, 1.82], "brake": [8.0, 9.0], "line_noise": [0.035, 0.012],
 		"pace_noise": [0.022, 0.008], "mistake": [0.06, 0.015], "mistake_size": [0.1, 0.05]},
 }
 

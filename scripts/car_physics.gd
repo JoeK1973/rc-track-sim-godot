@@ -21,16 +21,16 @@ extends RefCounted
 
 const CarSetup = preload("res://scripts/car_setup.gd")
 
-## Wheel speed (m/s) per motor kV: a 2S LiPo (7.4 V), the setup sheet's
+## Wheel speed (m/s) per motor kV: a 2S LiPo under load (7.7 V), the setup sheet's
 ## default 5.5:1 final drive and 64 mm tyres. A class's maxSpeed is the
 ## motor's no-load speed (the drive force falls to nothing there, like a
 ## motor's torque curve); the setup's FDR scales it (maxSpeedFactor).
-const SPEED_PER_KV := 7.4 / 5.5 / 60.0 * TAU * 0.032
+const SPEED_PER_KV := 7.7 / 5.5 / 60.0 * TAU * 0.032
 ## drive: pull at a standstill per kg (m/s²) before grip limits it.
 const SPEED_CLASSES := {
-	"beginner": {"label": "Beginner (2300kV)", "kv": 2300.0, "maxSpeed": 2300.0 * SPEED_PER_KV, "drive": 7.0},
-	"club": {"label": "Club (3450kV)", "kv": 3450.0, "maxSpeed": 3450.0 * SPEED_PER_KV, "drive": 10.0},
-	"modified": {"label": "Modified (5000kV)", "kv": 5000.0, "maxSpeed": 5000.0 * SPEED_PER_KV, "drive": 12.0},
+	"beginner": {"label": "Beginner (2300kV)", "kv": 2300.0, "maxSpeed": 2300.0 * SPEED_PER_KV, "drive": 11.0},
+	"club": {"label": "Club (3450kV)", "kv": 3450.0, "maxSpeed": 3450.0 * SPEED_PER_KV, "drive": 16.0},
+	"modified": {"label": "Modified (5000kV)", "kv": 5000.0, "maxSpeed": 5000.0 * SPEED_PER_KV, "drive": 19.0},
 }
 
 const MASS := 1.3 # ready to race, with battery
@@ -500,7 +500,7 @@ static func step_car(car: State, throttle_in_raw: float, brake_raw: float, steer
 	var front_now := axle_grip(load_front, lat_transfer_f, s.mu, s.cornerF, 1.0)
 	var peak_slip := (tan(PI / (2.0 * SHAPE)) * SHAPE * front_now.peak) / maxf(1.0, front_now.stiffness)
 	var max_steer := MAX_STEER * s.steerRate
-	var steer_limit := minf(max_steer, peak_slip * 1.15 + (L * s.mu * G) / maxf(1.0, u * u))
+	var steer_limit := minf(max_steer, peak_slip * 1.1 + (L * s.mu * G) / maxf(1.0, u * u))
 	if front_now.peak <= 1e-6:
 		steer_limit = max_steer
 	var target_steer := clampf(steer_in, -1.0, 1.0) * steer_limit

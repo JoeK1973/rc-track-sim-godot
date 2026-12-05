@@ -392,9 +392,10 @@ to regenerate `data/setup_fields.json`.
   springs with droop, dampers, anti-roll bars from the setup sheet), so it
   pitches, rolls, lands from bumps and can tip over, roll or end up on its
   side or roof. The tyre grip model is the one from before, fed with the
-  loads the springs really carry. Grip is set for club carpet: about 2.4 g
-  steady cornering (an expert's 8.7 s on Frome Track 4 needs that), with a
-  little more front grip off power and rear grip on power. Barriers are
+  loads the springs really carry. Grip is set for club carpet: about 2.1 g
+  steady cornering (with club punch, an expert's 8.7 s on Frome Track 4
+  needs that). Off power the car stays settled rather than snapping round;
+  on power the rear squats and calms the steering. Barriers are
   solids with height (beams 66 mm, fence 180 mm), the car is a set of
   collision spheres (shell, bumper, wheels), and each contact is one
   depth-weighted impulse, so a square hit stays square. A car still on its
@@ -408,10 +409,11 @@ to regenerate `data/setup_fields.json`.
   That comes from a speed plan for your car (corner grip, the motor's pull
   for your class and gearing, braking), so it changes with class and FDR.
 - The car weighs 1.3 kg ready to race. Classes are set by motor kV on a 2S
-  LiPo (7.4 V): Beginner 2300kV, Club 3450kV, Modified 5000kV. Top speed is
-  the motor's no-load speed through the final drive on the setup sheet
-  (Club at the default 5.5:1 is about 15.6 m/s, 56 km/h), and the pull falls
-  away towards it like a real motor's torque curve.
+  LiPo under load (7.7 V): Beginner 2300kV, Club 3450kV, Modified 5000kV.
+  Top speed is the motor's no-load speed through the final drive on the
+  setup sheet (Club at the default 5.5:1 is about 16.2 m/s, 58 km/h), and
+  the pull falls away towards it like a real motor's torque curve. Club
+  reaches 5 m/s in about 0.45 s and 45 km/h in 18 m.
 - **Physics matches the TypeScript exactly**: `tools/physics_check.gd` and
   `tools/physics_check_ts.mjs` drive the same track with the same scripted
   inputs (12 s at full throttle into the fence, plus 16 s of cornering,

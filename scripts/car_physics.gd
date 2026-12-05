@@ -387,3 +387,90 @@ static func _contact(car: State, p: Array[float], fx: float, fy: float, qx: floa
 	car.yawRate += (jt * arm_cross_t) / INERTIA
 
 	car.impact = maxf(car.impact, -vn)
+
+
+# --- Car against car ---------------------------------------------------------------------
+# Two movable bodies: equal and opposite impulses at the contact, from the
+# relative velocity of the two contact points (momentum is conserved), with
+# the spin each impulse gives about each car's centre of mass. Polycarbonate
+# shells over foam bumpers give a soft knock: much less bounce than a barrier,
+# and the shells grip a little as they rub. The tyres (step_car) then fight
+# the sideways slide.
+
+const CAR_RESTITUTION := 0.2
+const CAR_FRICTION := 0.3
+
+
+## Resolves contact between cars a and b (same mass and inertia). With
+## move_b false, b is someone else's car (online): only a is changed, by its
+## share of the impulse, and a takes all of the push out of overlap.
+static func collide_cars(a: State, b: State, move_b := true) -> void:
+	var dx := a.x - b.x
+	var dy := a.y - b.y
+	if dx * dx + dy * dy > 0.36: # further apart than any hit circles can reach
+		return
+	var afx := cos(a.heading)
+	var afy := sin(a.heading)
+	var bfx := cos(b.heading)
+	var bfy := sin(b.heading)
+	var min_dist := HIT_RADIUS * 1.9 # cars meet a touch inside their hit circles, as before
+	for oa: float in HIT_CIRCLES:
+		for ob: float in HIT_CIRCLES:
+			var pax := a.x + afx * oa
+			var pay := a.y + afy * oa
+			var pbx := b.x + bfx * ob
+			var pby := b.y + bfy * ob
+			var nx := pax - pbx
+			var ny := pay - pby
+			var dist := sqrt(nx * nx + ny * ny)
+			if dist >= min_dist:
+				continue
+			if dist < 1e-6:
+				nx = afx
+				ny = afy
+			else:
+				nx /= dist
+				ny /= dist
+			# Push apart (half each, or all on a).
+			var pen := min_dist - dist
+			var share := 0.5 if move_b else 1.0
+			a.x += nx * pen * share
+			a.y += ny * pen * share
+			if move_b:
+				b.x -= nx * pen * 0.5
+				b.y -= ny * pen * 0.5
+			# The contact point, between the two circles' surfaces.
+			var cx := (pax + pbx) * 0.5
+			var cy := (pay + pby) * 0.5
+			var rax := cx - a.x
+			var ray := cy - a.y
+			var rbx := cx - b.x
+			var rby := cy - b.y
+			var rvx := (a.vx - a.yawRate * ray) - (b.vx - b.yawRate * rby)
+			var rvy := (a.vy + a.yawRate * rax) - (b.vy + b.yawRate * rbx)
+			var vn := rvx * nx + rvy * ny
+			if vn >= 0.0:
+				continue
+			var ra_n := rax * ny - ray * nx
+			var rb_n := rbx * ny - rby * nx
+			var k := 2.0 / MASS + (ra_n * ra_n + rb_n * rb_n) / INERTIA
+			var j := (-(1.0 + CAR_RESTITUTION) * vn) / k
+			# Rubbing along the shells, limited by the knock.
+			var tx := -ny
+			var ty := nx
+			var vt := rvx * tx + rvy * ty
+			var ra_t := rax * ty - ray * tx
+			var rb_t := rbx * ty - rby * tx
+			var kt := 2.0 / MASS + (ra_t * ra_t + rb_t * rb_t) / INERTIA
+			var jt := clampf(-vt / kt, -CAR_FRICTION * j, CAR_FRICTION * j)
+			var ix := j * nx + jt * tx
+			var iy := j * ny + jt * ty
+			a.vx += ix / MASS
+			a.vy += iy / MASS
+			a.yawRate += (rax * iy - ray * ix) / INERTIA
+			a.impact = maxf(a.impact, -vn)
+			if move_b:
+				b.vx -= ix / MASS
+				b.vy -= iy / MASS
+				b.yawRate -= (rbx * iy - rby * ix) / INERTIA
+				b.impact = maxf(b.impact, -vn)

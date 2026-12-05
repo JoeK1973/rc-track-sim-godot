@@ -58,7 +58,8 @@ saves a frame and quits (also starts practice);
   same physics as yours along a racing line found once per track
   (`scripts/ai_driver.gd`: a route search over the marshal's distance field
   from just past the start line back to it, pulled tight within the lane,
-  with corner and braking speeds), and collide with you and each other. The
+  with corner and braking speeds), and collide with you and each other (see
+  car-to-car contact under Online). The
   HUD shows your position; R marshals you. Results list the finishing order
   and best laps. A track needs a start line (direction arrow) for this.
 - **Lap records**: on a website track (My tracks / Public tracks) while signed
@@ -102,7 +103,14 @@ their own rc-track-sim account.
   The results open when everyone has finished, or 45 s after the winner;
   the host can then go **Back to lobby**.
 - Other drivers' cars appear in their website livery with name tags, and are
-  solid: you can bump into them. In a race, reset puts you back where you are
+  solid: you can bump into them. Car-to-car contact
+  (`CarPhysics.collide_cars`, the same as the website's `collideCars`) is a
+  two-body impulse: equal and opposite, from the relative speed at the
+  contact, with the spin it gives about each car's centre of mass, a soft
+  knock (restitution 0.2, against 0.35 for barriers) and a little rub between
+  shells; the tyre model then fights any sideways slide. Against the computer
+  cars both cars move; online each game moves only its own car, by its share
+  of the knock, using the other car's speed from its packets. In a race, reset puts you back where you are
   (a marshal) rather than on the grid. The race carries on while the menu is
   open (your car just coasts).
 - **Leave room** (on the room page, or the pause menu) closes it; a host

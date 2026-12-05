@@ -171,6 +171,7 @@ var race := {"active": false, "start_at": 0.0, "laps": 0, "minutes": 0, "last_cr
 	"count": 0, "watching": false, "time_up": false, "rolling": false, "release_at": 0.0, "own_start": -1.0, "ahead": false,
 	"released": false}
 var remotes := {} # id -> {visual, tag, seen}
+var remote_states: Array = [] # other drivers' cars as CarPhysics states (pose and velocity)
 
 # Ghost car and computer drivers (single player) ------------------------------------
 var ghost := Ghost.new()
@@ -1228,6 +1229,7 @@ func _process(delta: float) -> void:
 			ghost.record(sim_time - lap_start, car.x, car.y, car.heading, car.steer)
 		if not ai_cars.is_empty():
 			_step_ai(PHYSICS_DT)
+		_collide_cars()
 		accumulator -= PHYSICS_DT
 	if trail.is_empty() or sim_time - trail[trail.size() - 1][0] >= 0.05:
 		trail.append([sim_time, car.x, car.y])
@@ -2158,9 +2160,10 @@ func _grid_pose(slot: int) -> Dictionary:
 	return field.marshal_pose(q.x, q.y, heading, [dir.x, dir.y])
 
 
-## Other drivers' cars: drawn where their packets say, and solid to ours.
+## Other drivers' cars: drawn where their packets say, and solid to ours
+## (remote_states: their poses and velocities, for _collide_cars).
 func _update_remotes() -> void:
-	var dyn := PackedFloat64Array()
+	remote_states.clear()
 	var now := RoomConnection.now_ms()
 	if online != null and world != null:
 		for other in online.remote_cars():
@@ -2189,18 +2192,17 @@ func _update_remotes() -> void:
 			r.visual.position = Vector3(p.x, 0, p.y)
 			r.visual.rotation = Vector3(0, -p.heading, 0)
 			r.visual.pose_wheels(p.steer, p.wheelSpin)
-			var c := cos(float(p.heading))
-			var sn := sin(float(p.heading))
-			for lx: float in CarPhysics.HIT_CIRCLES:
-				dyn.append_array([p.x + c * lx, p.y + sn * lx, CarPhysics.HIT_RADIUS * 0.9])
+			var other_car := CarPhysics.create_state(p.x, p.y, p.heading)
+			other_car.vx = float(p.get("vx", 0.0))
+			other_car.vy = float(p.get("vy", 0.0))
+			other_car.yawRate = float(p.get("yawRate", 0.0))
+			remote_states.append(other_car)
 	for id in remotes.keys():
 		var r: Dictionary = remotes[id]
 		if r.seen != now:
 			r.visual.visible = false
 		if now - float(r.seen) > 10000.0:
 			_free_remote(id)
-	if colliders != null:
-		colliders.set_dynamic(dyn)
 
 
 func _free_remote(id: String) -> void:
@@ -2260,7 +2262,6 @@ func _start_ai_race(cfg: Dictionary) -> bool:
 	prev_y = car.y
 	prev_heading = car.heading
 	previous_side = _line_side(car.x, car.y)
-	colliders.set_dynamic(_ai_circles(null))
 	return true
 
 
@@ -2275,22 +2276,16 @@ func _clear_ai() -> void:
 		ghost.visual.visible = false
 
 
-static func _circles_of(c, out: PackedFloat64Array) -> void:
-	var co := cos(float(c.heading))
-	var sn := sin(float(c.heading))
-	for lx: float in CarPhysics.HIT_CIRCLES:
-		out.append_array([c.x + co * lx, c.y + sn * lx, CarPhysics.HIT_RADIUS * 0.9])
-
-
-## Every car's hit circles except `skip`'s (null = the player's own).
-func _ai_circles(skip) -> PackedFloat64Array:
-	var out := PackedFloat64Array()
-	if skip != null:
-		_circles_of(car, out)
-	for d in ai_cars:
-		if d != skip:
-			_circles_of(d.car, out)
-	return out
+## Car-to-car contacts after a physics step: the computer cars and ours all
+## move (equal and opposite impulses); other drivers' cars online are moved
+## by their own game, so only ours takes its share here.
+func _collide_cars() -> void:
+	for i in ai_cars.size():
+		CarPhysics.collide_cars(car, ai_cars[i].car)
+		for k in range(i + 1, ai_cars.size()):
+			CarPhysics.collide_cars(ai_cars[i].car, ai_cars[k].car)
+	for other in remote_states:
+		CarPhysics.collide_cars(car, other, false)
 
 
 func _step_ai(dt: float) -> void:
@@ -2298,14 +2293,12 @@ func _step_ai(dt: float) -> void:
 	for d in ai_cars:
 		if ai_tick % 5 == 0:
 			d.ctl = d.control(dt * 5.0)
-		colliders.set_dynamic(_ai_circles(d))
 		d.prev = Vector3(d.car.x, d.car.y, d.car.heading)
 		CarPhysics.step_car(d.car, d.ctl[0], d.ctl[1], d.ctl[2], speed_class, dt, colliders, derived)
 		if d.check_stuck(dt):
 			d.prev = Vector3(d.car.x, d.car.y, d.car.heading)
 			d.previous_side = _line_side(d.car.x, d.car.y)
 		_ai_laps(d)
-	colliders.set_dynamic(_ai_circles(null)) # for the player's next step
 
 
 func _ai_laps(d) -> void:

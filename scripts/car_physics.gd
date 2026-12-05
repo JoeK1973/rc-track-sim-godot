@@ -34,7 +34,7 @@ const SPEED_CLASSES := {
 }
 
 const MASS := 1.3 # ready to race, with battery
-const INERTIA := 0.0173 # yaw (kg m²)
+const INERTIA := 0.012 # yaw (kg m²): battery and motor sit near the middle
 const ROLL_INERTIA := 0.0043
 const PITCH_INERTIA := 0.0165
 const CAR_A := 0.13

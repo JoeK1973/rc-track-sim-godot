@@ -500,7 +500,7 @@ static func step_car(car: State, throttle_in_raw: float, brake_raw: float, steer
 	var front_now := axle_grip(load_front, lat_transfer_f, s.mu, s.cornerF, 1.0)
 	var peak_slip := (tan(PI / (2.0 * SHAPE)) * SHAPE * front_now.peak) / maxf(1.0, front_now.stiffness)
 	var max_steer := MAX_STEER * s.steerRate
-	var steer_limit := minf(max_steer, peak_slip * 1.05 + (L * s.mu * G) / maxf(1.0, u * u))
+	var steer_limit := minf(max_steer, peak_slip * 1.15 + (L * s.mu * G) / maxf(1.0, u * u))
 	if front_now.peak <= 1e-6:
 		steer_limit = max_steer
 	var target_steer := clampf(steer_in, -1.0, 1.0) * steer_limit

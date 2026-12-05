@@ -6,9 +6,10 @@
 ## the fastest each point can be taken (corner grip), how fast the car can
 ## get there from behind (the motor's pull, which fades towards top speed)
 ## and how fast it can be and still stop in time for what's ahead (brakes).
-## Where braking for what's ahead sets the speed: brake. Where the speed is
-## rising: power. In between (held at a corner's limit, or easing off at an
-## apex): coast.
+## Where braking for what's ahead sets the speed: brake. Everywhere else:
+## power (held at a corner's limit is still throttle, just not all of it).
+## Like a quick driver, it only coasts briefly into slow corners reached
+## from a long run on full power, between the brakes and the apex.
 extends MeshInstance3D
 
 const CarPhysics = preload("res://scripts/car_physics.gd")
@@ -27,8 +28,11 @@ const STYLE_COLOURS := {"white": Color(0.95, 0.95, 0.95), "yellow": Color(1.0, 0
 
 const WIDTH := 0.05 # m
 const HEIGHT := 0.0025 # m above the carpet (clear of the rubber)
-const GRIP_G := 1.2 # cornering the plan allows (the car manages about 1.3 g)
-const BRAKE_DECEL := 8.0 # m/s² the plan brakes at
+const GRIP_G := 2.1 # cornering the plan allows (the car manages about 2.4 g)
+const BRAKE_DECEL := 9.0 # m/s² the plan brakes at
+const COAST_SLOW := 0.6 # a corner is slow if its apex is under this share of the speed in
+const COAST_RUN := 2.0 # m of power before it that makes it worth a coast
+const COAST_TIME := 0.12 # s of coasting
 
 
 ## What to do at each point of line (BRAKE, COAST or POWER) for a car with
@@ -62,22 +66,40 @@ static func phases(line, top_speed: float, drive: float) -> PackedByteArray:
 			var i := n - 1 - k
 			var j := (i + 1) % n
 			bwd[i] = minf(limit[i], sqrt(bwd[j] * bwd[j] + 2.0 * BRAKE_DECEL * ds[i]))
+	var v := PackedFloat32Array()
+	v.resize(n)
 	for i in n:
-		var v := minf(fwd[i], bwd[i])
-		var v_next := minf(fwd[(i + 1) % n], bwd[(i + 1) % n])
-		if bwd[i] < fwd[i] - 0.05 and v_next < v - 1e-4:
-			out[i] = BRAKE
-		elif v_next > v + 1e-4 and v < limit[i] - 0.05:
-			out[i] = POWER
-		else:
-			out[i] = COAST
-	# Real drivers ease off between braking and power: a short coast where
-	# one meets the other.
+		v[i] = minf(fwd[i], bwd[i])
+	for i in n:
+		var v_next := v[(i + 1) % n]
+		out[i] = BRAKE if bwd[i] < fwd[i] - 0.05 and v_next < v[i] - 1e-4 else POWER
+	# A short coast after the brakes into a slow corner reached from a long
+	# run on power: from where braking ends towards the apex.
 	var marks := out.duplicate()
-	for i in n:
-		if out[i] == BRAKE and out[(i + 1) % n] == POWER:
-			for d in range(-2, 3):
-				marks[(i + d + n) % n] = COAST
+	for e in n:
+		if out[e] != BRAKE or out[(e + 1) % n] == BRAKE:
+			continue
+		var s := e
+		while out[(s - 1 + n) % n] == BRAKE and s > e - n:
+			s -= 1
+		var run := 0.0
+		var k := s - 1
+		while out[(k + n) % n] == POWER and run < COAST_RUN and k > s - n:
+			run += ds[(k + n) % n]
+			k -= 1
+		# The apex: the slowest point after the brakes.
+		var apex := e + 1
+		while v[(apex + 1) % n] < v[apex % n] and apex < e + n:
+			apex += 1
+		if run < COAST_RUN or v[apex % n] > COAST_SLOW * v[(s + n) % n]:
+			continue
+		var want := maxf(0.15, v[apex % n] * COAST_TIME)
+		var d := 0.0
+		var i := e + 1
+		while d < want and i <= apex:
+			marks[i % n] = COAST
+			d += ds[i % n]
+			i += 1
 	return marks
 
 

@@ -2332,10 +2332,15 @@ func _start_ai_race(cfg: Dictionary) -> bool:
 	var start_index: int = ai_line.nearest(Vector2(built.start_x, built.start_y))
 	var spots := _start_spots(count + 1, false)
 	ai_grid_ahead = spots.ahead
+	# A spread of abilities, weakest to best, in a random grid order.
+	var abilities: Array = []
+	for i in count:
+		abilities.append((float(i) + randf_range(0.0, 1.0)) / float(count))
+	abilities.shuffle()
 	for i in count:
 		# Most of the motor's no-load speed, as a car really reaches on a straight.
 		var top := float(CarPhysics.SPEED_CLASSES[speed_class].maxSpeed) * derived.maxSpeedFactor * 0.92
-		var d := Ai.AiDriver.new(ai_line, skill, randf_range(0.97, 1.03), top)
+		var d := Ai.AiDriver.new(ai_line, skill, abilities[i], top)
 		d.name = AI_NAMES[i]
 		d.livery = AI_LIVERIES[i]
 		d.start_index = start_index

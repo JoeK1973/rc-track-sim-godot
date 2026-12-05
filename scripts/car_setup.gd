@@ -308,7 +308,9 @@ static func derive(setup: Dictionary) -> Derived:
 	r_on.append(0.04 * d_lock_r)
 	yaw += 0.3 * d_lock_r
 
-	var mu := 1.4 * float(TYRE_GRIP[s.tyre]) * float(TRACK_GRIP[s.trackGrip])
+	# Foam-era grip: a touring car on club carpet corners at about 2.4 g
+	# (Frome Track 4: an expert's 8.7 s lap needs about that).
+	var mu := 3.0 * float(TYRE_GRIP[s.tyre]) * float(TRACK_GRIP[s.trackGrip])
 	var speed_factor := float(d.fdr) / float(s.fdr)
 
 	out.antiDiveFactor = maxf(0.5, 1.0 - 0.08 * float(front.antiGeometry))
@@ -328,9 +330,10 @@ static func derive(setup: Dictionary) -> Derived:
 	out.steerRate = float(s.steeringRate) / 100.0
 	# Off-power (lifting or braking) the front bites harder and the rear
 	# lightens: weight moves forward and the drag brake slows all four wheels.
-	out.gripF = PhaseGrip.new(_clamp_grip(_sum(f_mid)), _sum(f_on), 0.055 + _sum(f_off))
+	out.gripF = PhaseGrip.new(_clamp_grip(_sum(f_mid)), _sum(f_on), 0.08 + _sum(f_off))
 	# The rear carries a little extra grip so the baseline car is stable.
-	out.gripR = PhaseGrip.new(_clamp_grip(0.025 + _sum(r_mid)), _sum(r_on), -0.015 + _sum(r_off))
+	# On power it squats onto the rear, which calms the steering a little.
+	out.gripR = PhaseGrip.new(_clamp_grip(0.025 + _sum(r_mid)), 0.04 + _sum(r_on), -0.015 + _sum(r_off))
 	out.rearBrakeGrip = rear_brake_grip
 	out.yawDamping = 0.012 * minf(3.0, maxf(0.2, 1.0 + yaw))
 	out.toeDrag = 0.035 * maxf(0.0, float(rear.toe))

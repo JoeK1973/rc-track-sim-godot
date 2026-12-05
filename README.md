@@ -58,8 +58,13 @@ saves a frame and quits (also starts practice);
   same physics as yours along a racing line found once per track
   (`scripts/ai_driver.gd`: a route search over the marshal's distance field
   from just past the start line back to it, pulled tight within the lane,
-  with corner and braking speeds), and collide with you and each other (see
-  car-to-car contact under Online). The
+  then shaped for the quickest lap, with corner and braking speeds), and collide with you and each other (see
+  car-to-car contact under Online). Each car gets an ability within its
+  level, so a field has a spread: the best are quicker and steadier, the
+  weaker ones vary more corner to corner and make bigger mistakes (in too
+  hot, a missed apex, a lift). On Frome Track 4 in Club the levels lap at
+  about 12–13 s (Easy), 10.5 s (Medium) and 9–9.5 s (Hard); an expert
+  human does about 8.7. The
   HUD shows your position; R marshals you. Results list the finishing order
   and best laps. A track needs a start line (direction arrow) for this.
 - **Lap records**: on a website track (My tracks / Public tracks) while signed
@@ -387,8 +392,9 @@ to regenerate `data/setup_fields.json`.
   springs with droop, dampers, anti-roll bars from the setup sheet), so it
   pitches, rolls, lands from bumps and can tip over, roll or end up on its
   side or roof. The tyre grip model is the one from before, fed with the
-  loads the springs really carry; handling numbers (acceleration, braking,
-  1.3 g cornering, steering response) match the old flat model. Barriers are
+  loads the springs really carry. Grip is set for club carpet: about 2.4 g
+  steady cornering (an expert's 8.7 s on Frome Track 4 needs that), with a
+  little more front grip off power and rear grip on power. Barriers are
   solids with height (beams 66 mm, fence 180 mm), the car is a set of
   collision spheres (shell, bumper, wheels), and each contact is one
   depth-weighted impulse, so a square hit stays square. A car still on its
@@ -396,7 +402,9 @@ to regenerate `data/setup_fields.json`.
   Space / R does it at once. Online packets carry height, roll and pitch.
 - **Racing line** (`scripts/racing_line_view.gd`): L (or the key chosen in
   Options › Controls) draws the computer drivers' line on the carpet, in
-  one colour or coloured by what to do: red brake, blue coast, green power.
+  one colour or coloured by what to do: red brake, blue coast, green power
+  (green includes part throttle through a corner; blue is only the short
+  coast into a slow corner after a long run on power).
   That comes from a speed plan for your car (corner grip, the motor's pull
   for your class and gearing, braking), so it changes with class and FDR.
 - The car weighs 1.3 kg ready to race. Classes are set by motor kV on a 2S

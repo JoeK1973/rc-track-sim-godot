@@ -53,7 +53,8 @@ saves a frame and quits (also starts practice);
   lap on this track and speed class runs from the moment you cross the line.
   A faster valid lap replaces it; ghosts are kept in `user://ghosts`.
 - **Race vs AI**: 3–20 laps against 1–5 computer cars (Easy, Medium, Hard),
-  from a grid behind the start line with you at the back. The cars drive the
+  from a grid just past the start line with you at the back (the race clock
+  runs from GO, so your first crossing completes lap 1). The cars drive the
   same physics as yours along a racing line found once per track
   (`scripts/ai_driver.gd`: a route search over the marshal's distance field
   from just past the start line back to it, pulled tight within the lane,
@@ -95,8 +96,9 @@ their own rc-track-sim account.
 - **Join**: type a room code. The room's track comes with it.
 - **Lobby**: drivers and how their connections are getting on; the host sets
   the laps (3–20) and presses **Start race**. Everyone is put on a staggered
-  grid behind the line, held there through a 4-second countdown, then races
-  the laps. The HUD shows your position and lap (**P2 of 4 · Lap 3/5**).
+  grid just past the line (pole furthest forward), held there through a
+  4-second countdown, then races the laps; the clock runs from GO, so the
+  first crossing completes lap 1. The HUD shows your position and lap (**P2 of 4 · Lap 3/5**).
   The results open when everyone has finished, or 45 s after the winner;
   the host can then go **Back to lobby**.
 - Other drivers' cars appear in their website livery with name tags, and are
@@ -118,6 +120,17 @@ joins during setup).
   last heat. Ranking: **split** (each driver's best laps plus time, then the
   next best) or **round by round** (position points per round across all
   heats, the best N rounds count).
+- **Starts**, as at a club meeting (`scripts/start_spots.gd`, the same as
+  the website's `startSpots.ts`): in seeding and qualifying the heat lines up
+  in two rows of three behind a release line at the exit of the corner before
+  the timing line (front row 10 cm behind it, the second row 20 cm behind
+  that) and is sent off a car a second, in heat order; each car's run (and its
+  "laps in time") starts when it first crosses the timing line, so being sent
+  later costs nothing. Finals start from a grid past the line, each car 1.5 m
+  behind the one ahead on alternate sides (six cars: pole about 8.4 m past the
+  line), timed from the start signal. Both follow the lane by walking the
+  middle of it in the distance field, so they fit any track; where the
+  straight past the line is too short for the grid, it goes behind the line.
 - **Finals**: A (fastest) to Z, up to 6 drivers each (the host chooses),
   run from the lowest letter up. **Bump-ups** (on/off, how many): the top
   finishers of each final join the one above. The A final can have several
@@ -437,8 +450,10 @@ step count per frame is exactly the web sim's at any headset refresh rate.
 - **Carpet and walls** go further than the web sim (`assets/shaders/carpet.gdshader`,
   `hall_wall.gdshader`). The carpet adds needle-punch fibre detail for close-ups
   (`carpet_fibre*.png`, made by `tools/make_carpet_fibres.gd`), a slightly different
-  shade on each 2 m roll with a fine seam gap, and a soft sheen. On tracks with a
-  start line it also adds darker, smoother rubber along the racing line. That line
+  shade on each 2 m roll with a fine seam gap, and a soft sheen. Race carpet is
+  near black, so the carpet's specular is low: a higher value just reflects the
+  hall's ambient evenly and hides the rubber and the fibres. On tracks with a
+  start line it also adds a wide, soft band of darker rubber along the racing line. That line
   is the AI's, worked out with the distance field on its thread
   (`scripts/carpet_wear.gd`). The walls get uneven paint, grime and scuffs along
   the bottom, streaks under the roof and a blue painted band up to 1.2 m. Banners,

@@ -4,9 +4,9 @@
 ## the carpet, which the carpet shader darkens and polishes.
 extends RefCounted
 
-const PIXEL := 0.04 # m per pixel
-const CORE := 0.075 # m, spread of the main band (about a car's track)
-const HALO := 0.26 # m, spread of the fainter, wider wear either side
+const PIXEL := 0.05 # m per pixel
+const CORE := 0.14 # m, spread of the main band (wider than a car: lines vary)
+const HALO := 0.42 # m, spread of the fainter, wider wear either side
 
 ## The wear over rect (x, z, width, depth in metres) from a RacingLine:
 ## an L8 Image, or null.
@@ -31,7 +31,7 @@ static func bake(line, rect: Rect2) -> Image:
 				var dx := (x + 0.5 - cx) * PIXEL
 				var dy := (y + 0.5 - cy) * PIXEL
 				var d2 := dx * dx + dy * dy
-				var v := weight * (1.0 * exp(-d2 / (2.0 * CORE * CORE)) + 0.2 * exp(-d2 / (2.0 * HALO * HALO)))
+				var v := weight * (0.75 * exp(-d2 / (2.0 * CORE * CORE)) + 0.35 * exp(-d2 / (2.0 * HALO * HALO)))
 				var k := y * w + x
 				if v > acc[k]:
 					acc[k] = v

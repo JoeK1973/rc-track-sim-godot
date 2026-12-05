@@ -18,6 +18,8 @@ const FLOOR_TILE := 1.7
 const CARPET_TILE := 2.0
 ## Metres covered by one tile of the carpet's fibre detail.
 const FIBRE_TILE := 0.25
+## Scales the carpet photo's colour: race carpet is a very dark grey.
+const CARPET_BRIGHTNESS := 0.42
 const BLOCK_W := 0.44
 const BLOCK_H := 0.215
 ## Barrier beam cross-section (m): square foam wrapped in tape.
@@ -280,7 +282,7 @@ func build(parent: Node3D, track, track_length: float, track_width: float, rostr
 	carpet_mat.set_shader_parameter("fibre_tex", Assets.texture(TEX + "carpet/carpet_fibre.png"))
 	carpet_mat.set_shader_parameter("fibre_nor", Assets.texture(TEX + "carpet/carpet_fibre_nor.png"))
 	carpet_mat.set_shader_parameter("macro_noise", _macro_noise())
-	carpet_mat.set_shader_parameter("brightness", 1.8) # the baked colour is a touch dark
+	carpet_mat.set_shader_parameter("brightness", CARPET_BRIGHTNESS)
 	carpet_mat.set_shader_parameter("photo_tile", CARPET_TILE)
 	carpet_mat.set_shader_parameter("fibre_tile", FIBRE_TILE)
 	carpet_mat.set_shader_parameter("roll_origin", -0.45)
@@ -289,21 +291,6 @@ func build(parent: Node3D, track, track_length: float, track_width: float, rostr
 	var carpet := PlaneMesh.new()
 	carpet.size = Vector2(carpet_w, carpet_d)
 	ground.append(_mesh(hall, carpet, carpet_mat, Vector3(track_length / 2, 0, track_width / 2)))
-
-	# Taped carpet seams: the carpet comes in 2 m rolls running lengthways.
-	var tape_mat := _plain(Color8(0x5f, 0x63, 0x6a), 0.7)
-	var tape_mesh := PlaneMesh.new()
-	tape_mesh.size = Vector2(0.14, 0.045)
-	var tape_xforms: Array = []
-	var z := 2.0
-	while z < carpet_d - 0.45:
-		var x := 0.3
-		while x < carpet_w - 0.6:
-			var basis := Basis(Vector3.UP, (rng.randf() - 0.5) * 0.12)
-			tape_xforms.append(Transform3D(basis, Vector3(x - 0.45, 0.0012, z - 0.45 + (rng.randf() - 0.5) * 0.01)))
-			x += 0.55 + rng.randf() * 0.5
-		z += 2.0
-	_multimesh(hall, tape_mesh, tape_mat, tape_xforms, false)
 
 	# Low black edging boards around the carpet.
 	var edge_mat := _plain(Color8(0x1c, 0x1e, 0x22), 0.55)

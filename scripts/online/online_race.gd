@@ -31,6 +31,10 @@ const COUNTDOWN_MS := 4000.0
 const FINISH_WINDOW_MS := 45000.0
 ## A timed race: once the time is up, drivers have this long to finish their lap.
 const TIMED_FINISH_WINDOW_MS := 40000.0
+## Rolling starts: the gap between cars leaving the queue, and time allowed
+## for the last one to reach the line.
+const RELEASE_MS := 1000.0
+const ROLL_IN_MS := 15000.0
 const PACKET_FLOATS := 11
 const LAP_OPTIONS := [3, 5, 10, 15, 20]
 
@@ -53,6 +57,11 @@ var race_title := ""
 var event = null # the race event (race_event.gd), or null
 var break_ends_at := 0.0 # local time the event's comfort break ends (0: none)
 var event_race := false # the current race is the event's next race
+## The current race starts as qualifying does: cars leave a queue one a
+## second (in grid order) and each car's run is timed from its own first
+## crossing. Otherwise a grid start, timed from the start signal.
+var rolling := false
+var grid_size := 0 # cars in the current race
 
 var _samples := {} # id -> Array of samples
 var _last_sent := -1.0e9
@@ -188,7 +197,7 @@ func _on_control(from_id: String, msg: Dictionary) -> void:
 			var who: Array = msg.get("drivers") if msg.get("drivers") is Array else []
 			_begin_race(float(msg.get("startAt", 0.0)), int(msg.get("laps", 5)), grid,
 				int(msg.get("minutes", 0)) if msg.get("minutes") is float or msg.get("minutes") is int else 0,
-				who.map(func(x) -> String: return str(x)), str(msg.get("title", "")))
+				who.map(func(x) -> String: return str(x)), str(msg.get("title", "")), msg.get("rolling") == true)
 		"finish":
 			if host:
 				_record_finish(from_id, float(msg.get("time", NAN)), int(msg.get("laps", -1)) if msg.has("laps") else -1)
@@ -274,9 +283,11 @@ func start_event_race() -> void:
 	var start_at := RoomConnection.now_ms() + COUNTDOWN_MS
 	var title := RaceEvent.race_title(next)
 	event_race = true
+	# Seeding and qualifying are run as at a club meeting: one car at a time.
+	var roll: bool = next.kind in ["seed", "qual"]
 	connection.send_control({"t": "start", "startAt": start_at, "laps": 0, "grid": grid, "drivers": grid,
-		"minutes": int(next.minutes), "title": title})
-	_begin_race(start_at, 0, grid, int(next.minutes), grid, title)
+		"minutes": int(next.minutes), "title": title, "rolling": roll})
+	_begin_race(start_at, 0, grid, int(next.minutes), grid, title, roll)
 
 
 func back_to_lobby() -> void:
@@ -293,6 +304,7 @@ func _to_lobby() -> void:
 	minutes = 0
 	drivers = []
 	race_title = ""
+	rolling = false
 	_first_finish_at = 0.0
 	phase = "lobby"
 	standings = []
@@ -300,8 +312,10 @@ func _to_lobby() -> void:
 	lobby.emit()
 
 
-func _begin_race(start_at_host: float, race_laps: int, grid: Array, race_minutes := 0, who: Array = [], title := "") -> void:
+func _begin_race(start_at_host: float, race_laps: int, grid: Array, race_minutes := 0, who: Array = [], title := "", roll := false) -> void:
 	_start_at_host = start_at_host
+	rolling = roll and race_minutes > 0
+	grid_size = grid.size()
 	_finish_times.clear()
 	_finish_laps.clear()
 	_results = []
@@ -442,10 +456,15 @@ func update(pose: Dictionary, race: Dictionary) -> void:
 	# (a timed race: a while after the time is up).
 	if is_host() and phase == "racing":
 		if minutes > 0:
-			if now - (_start_at_host - _clock_offset) > minutes * 60000.0 + TIMED_FINISH_WINDOW_MS:
+			if now - (_start_at_host - _clock_offset) > minutes * 60000.0 + TIMED_FINISH_WINDOW_MS + _roll_allowance():
 				_publish_results()
 		elif _first_finish_at > 0.0 and now - _first_finish_at > FINISH_WINDOW_MS:
 			_publish_results()
+
+
+## Rolling starts: how much later than the start signal the last car's run can end.
+func _roll_allowance() -> float:
+	return (maxi(0, grid_size - 1) * RELEASE_MS + ROLL_IN_MS) if rolling else 0.0
 
 
 func _compute_standings() -> Array:

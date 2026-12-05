@@ -24,6 +24,7 @@ const DesignStore = preload("res://scripts/designer/design_store.gd")
 const Ghost = preload("res://scripts/ghost.gd")
 const Ai = preload("res://scripts/ai_driver.gd")
 const CarpetWear = preload("res://scripts/carpet_wear.gd")
+const StartSpots = preload("res://scripts/start_spots.gd")
 
 const PHYSICS_DT := 1.0 / 500.0
 const ROSTRUM_HEIGHT := HallBuilder.ROSTRUM_HEIGHT
@@ -162,12 +163,18 @@ var designer = null # the track designer, once opened
 var designer_open := false
 var from_designer := false # driving a layout straight from the designer
 ## The race in progress: grid start, countdown, laps to go (as the web sim).
+## rolling: a qualifying-style start (see StartSpots): we leave the queue at
+## release_at and our clock runs from own_start, our first crossing.
+## ahead: a finals grid past the line, so the clock runs from the start signal
+## and the first crossing completes lap 1.
 var race := {"active": false, "start_at": 0.0, "laps": 0, "minutes": 0, "last_cross": -1.0, "finished": false, "go": false,
-	"count": 0, "watching": false, "time_up": false}
+	"count": 0, "watching": false, "time_up": false, "rolling": false, "release_at": 0.0, "own_start": -1.0, "ahead": false,
+	"released": false}
 var remotes := {} # id -> {visual, tag, seen}
 
 # Ghost car and computer drivers (single player) ------------------------------------
 var ghost := Ghost.new()
+var ai_grid_ahead := false # the race against the computer starts past the line
 var ghost_on := false
 var ai_cars: Array = [] # Ai.AiDriver, in a race against the computer
 var ai_line = null # Ai.RacingLine for the current track
@@ -1143,7 +1150,7 @@ func _reset_pressed() -> void:
 	if race.active and race.watching:
 		return
 	if race.active:
-		if RoomConnection.now_ms() >= race.start_at:
+		if RoomConnection.now_ms() >= race.release_at:
 			_marshal()
 		return
 	if session_mode == "race":
@@ -1155,7 +1162,7 @@ func _reset_pressed() -> void:
 
 
 func _marshal() -> void:
-	if race.active and RoomConnection.now_ms() < race.start_at:
+	if race.active and RoomConnection.now_ms() < race.release_at:
 		return
 	_join_field_thread() # the distance field must be finished
 	var travel = null
@@ -1613,6 +1620,13 @@ func _within_line(x: float, y: float) -> bool:
 	return t >= -0.05 and t <= 1.05
 
 
+## Seconds on this car's race clock: from the start signal or, in a rolling
+## start, from its own first crossing.
+func _race_clock() -> float:
+	var from: float = race.own_start if race.rolling else race.start_at
+	return (RoomConnection.now_ms() - from) / 1000.0
+
+
 func _update_laps() -> void:
 	if not built.has_start_line:
 		return
@@ -1622,6 +1636,8 @@ func _update_laps() -> void:
 			if lap_start == null:
 				lap_start = sim_time
 				lap_valid = true
+				if race.active and race.rolling and not race.watching and race.own_start < 0.0:
+					race.own_start = RoomConnection.now_ms() # this car's run starts now
 				if ghost_on:
 					ghost.begin_lap()
 				_line_crossed()
@@ -1643,7 +1659,7 @@ func _update_laps() -> void:
 						record_best = time
 						_save_record.call_deferred(record_track, speed_class, time)
 					if race.active and not race.finished and race.minutes > 0:
-						race.last_cross = (RoomConnection.now_ms() - race.start_at) / 1000.0
+						race.last_cross = _race_clock()
 						if race.last_cross >= race.minutes * 60.0:
 							race.finished = true
 							online.finish(race.last_cross, laps)
@@ -1652,7 +1668,7 @@ func _update_laps() -> void:
 						else:
 							_toast("Lap %d · %s" % [laps, _format_time(time)])
 					elif race.active and not race.finished and not race.watching:
-						race.last_cross = (RoomConnection.now_ms() - race.start_at) / 1000.0
+						race.last_cross = _race_clock()
 						if laps >= race.laps:
 							race.finished = true
 							online.finish(race.last_cross)
@@ -1765,6 +1781,12 @@ func _update_session(dt: float) -> void:
 			session_state = "running"
 			go_time = sim_time
 			end_time = go_time + session.minutes * 60.0 if session_mode == "timed" else INF
+			if session_mode == "race" and ai_grid_ahead:
+				# From a grid past the line the race clock runs from GO, so
+				# the first crossing completes lap 1.
+				lap_start = sim_time
+				for d in ai_cars:
+					d.lap_start = sim_time
 			_beep(1320.0, 0.5)
 			_toast("GO!")
 		elif ceili(countdown) != before:
@@ -1811,8 +1833,10 @@ func _session_text() -> String:
 				var count: int = maxi(1, online.standings.size())
 				if race.finished:
 					return "Finished P%d of %d" % [position, count]
+				if race.rolling and race.own_start < 0.0:
+					return "Wait to be called" if now < race.release_at else "Go! Your run starts at the line"
 				if race.minutes > 0:
-					var left: float = race.minutes * 60.0 - (now - race.start_at) / 1000.0
+					var left: float = race.minutes * 60.0 - _race_clock()
 					return "P%d of %d · %d lap%s · %s" % [position, count, laps, "" if laps == 1 else "s",
 						(_clock_text(left) + " left") if left > 0.0 else "finish this lap"]
 				return "P%d of %d · Lap %d/%d" % [position, count, mini(laps + 1, race.laps), race.laps]
@@ -1987,10 +2011,12 @@ func _on_race_start(slot: int, start_at_local: float, race_laps: int, race_minut
 	if slot < 0:
 		# Not in this race: watch it (the camera follows the leader).
 		race = {"active": true, "start_at": start_at_local, "laps": race_laps, "minutes": race_minutes, "last_cross": -1.0,
-			"finished": true, "go": false, "count": 0, "watching": true, "time_up": false}
+			"finished": true, "go": false, "count": 0, "watching": true, "time_up": false, "rolling": online.rolling,
+			"release_at": start_at_local, "own_start": -1.0, "ahead": false, "released": true}
 		_set_menu(false)
 		return
-	var pose := _grid_pose(slot)
+	var spots := _start_spots(maxi(online.grid_size, slot + 1), online.rolling)
+	var pose: Dictionary = spots.poses[slot]
 	car = CarPhysics.create_state(pose.x, pose.y, pose.heading)
 	prev_x = car.x
 	prev_y = car.y
@@ -2002,8 +2028,10 @@ func _on_race_start(slot: int, start_at_local: float, race_laps: int, race_minut
 	last_lap = null
 	if built.has_start_line:
 		previous_side = _line_side(car.x, car.y)
+	var release: float = start_at_local + (slot * StartSpots.RELEASE_SECONDS * 1000.0 if online.rolling else 0.0)
 	race = {"active": true, "start_at": start_at_local, "laps": race_laps, "minutes": race_minutes, "last_cross": -1.0,
-		"finished": false, "go": false, "count": 0, "watching": false, "time_up": false}
+		"finished": false, "go": false, "count": 0, "watching": false, "time_up": false, "rolling": online.rolling,
+		"release_at": release, "own_start": -1.0, "ahead": spots.ahead, "released": slot == 0}
 	cam_initialised = false
 	_set_menu(false)
 
@@ -2053,8 +2081,17 @@ func _update_race() -> bool:
 		race.go = true
 		online.mark_racing()
 		_beep(1320.0, 0.5)
+		_toast("Wait to be called" if race.rolling and not race.released and not race.watching else "GO!")
+		if race.ahead and not race.watching:
+			lap_start = sim_time # from the grid past the line: the clock runs from now
+	if race.rolling and not race.watching and not race.released:
+		if now < race.release_at:
+			return true
+		race.released = true
+		_beep(1320.0, 0.4)
 		_toast("GO!")
-	if race.minutes > 0 and not race.time_up and now - race.start_at >= race.minutes * 60000.0:
+	var run_from: float = race.own_start if race.rolling else race.start_at
+	if race.minutes > 0 and not race.time_up and run_from >= 0.0 and now - run_from >= race.minutes * 60000.0:
 		race.time_up = true
 		if not race.watching:
 			_beep(990.0, 0.6)
@@ -2084,7 +2121,24 @@ func _follow_leader() -> void:
 	prev_heading = car.heading
 
 
-## Grid slots behind the start line: two staggered columns (as the web sim).
+## Start spots for count cars: the qualifying queue (rolling), or a finals
+## grid past the line, or (a short straight) the old grid behind it.
+## {poses: [{x, y, heading}], ahead: the grid is past the line}.
+func _start_spots(count: int, rolling: bool) -> Dictionary:
+	_join_field_thread()
+	if rolling:
+		return {"poses": StartSpots.queue_poses(field, built, count), "ahead": false}
+	var grid := StartSpots.grid_poses(field, built, count)
+	if not grid.is_empty():
+		return {"poses": grid, "ahead": true}
+	var poses: Array = []
+	for i in count:
+		poses.append(_grid_pose(i))
+	return {"poses": poses, "ahead": false}
+
+
+## Grid slots behind the start line: two staggered columns (as the web sim),
+## where the straight past the line is too short for a grid.
 func _grid_pose(slot: int) -> Dictionary:
 	_join_field_thread()
 	var heading: float = built.start_heading
@@ -2174,12 +2228,14 @@ func _start_ai_race(cfg: Dictionary) -> bool:
 	var skill: Dictionary = Ai.SKILLS.get(str(cfg.get("skill", "medium")), Ai.SKILLS.medium)
 	var count := clampi(int(cfg.get("ai", 3)), 1, 5)
 	var start_index: int = ai_line.nearest(Vector2(built.start_x, built.start_y))
+	var spots := _start_spots(count + 1, false)
+	ai_grid_ahead = spots.ahead
 	for i in count:
 		var d := Ai.AiDriver.new(ai_line, skill, randf_range(0.97, 1.03))
 		d.name = AI_NAMES[i]
 		d.livery = AI_LIVERIES[i]
 		d.start_index = start_index
-		var pose := _grid_pose(i)
+		var pose: Dictionary = spots.poses[i]
 		d.car = CarPhysics.create_state(pose.x, pose.y, pose.heading)
 		d.prev = Vector3(d.car.x, d.car.y, d.car.heading)
 		d.previous_side = _line_side(d.car.x, d.car.y)
@@ -2198,7 +2254,7 @@ func _start_ai_race(cfg: Dictionary) -> bool:
 		d.tag = tag
 		ai_cars.append(d)
 	# The player starts at the back of the grid.
-	var mine := _grid_pose(count)
+	var mine: Dictionary = spots.poses[count]
 	car = CarPhysics.create_state(mine.x, mine.y, mine.heading)
 	prev_x = car.x
 	prev_y = car.y

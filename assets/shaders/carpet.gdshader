@@ -19,10 +19,10 @@ uniform float groove_strength = 0.0;
 uniform sampler2D ao_tex : hint_default_white, filter_linear, repeat_disable;
 uniform vec4 ao_rect = vec4(0.0, 0.0, 1.0, 1.0);
 
-uniform float brightness = 1.8;
+uniform float brightness = 0.42;
 uniform float photo_tile = 2.0;
 uniform float fibre_tile = 0.25;
-uniform float fibre_contrast = 0.8;
+uniform float fibre_contrast = 1.1;
 uniform float normal_strength = 0.8;
 uniform float fibre_normal_strength = 1.0;
 // Where the first roll starts (its edge on z) and how wide the rolls are.
@@ -65,7 +65,7 @@ void fragment() {
 	// Fibres flatten and matt together under the rubber.
 	float detail = 1.0 + fib * fibre_contrast * mix(1.0, 0.45, groove);
 	vec3 albedo = base * detail * roll * macro * seam;
-	albedo = mix(albedo, albedo * vec3(0.34, 0.33, 0.32), groove);
+	albedo = mix(albedo, albedo * vec3(0.42, 0.41, 0.4), groove);
 	ALBEDO = albedo;
 
 	vec3 n1 = texture(normal_tex, w / photo_tile).rgb * 2.0 - 1.0;
@@ -75,8 +75,10 @@ void fragment() {
 	vec3 n = normalize(vec3(n1.xy + n2.xy, n1.z * n2.z));
 	NORMAL_MAP = n * 0.5 + 0.5;
 
-	ROUGHNESS = clamp(mix(0.93, 0.76, groove) - fib * 0.06, 0.0, 1.0);
-	SPECULAR = 0.45;
+	ROUGHNESS = clamp(mix(0.93, 0.86, groove) - fib * 0.06, 0.0, 1.0);
+	// Low: pile scatters light; on dark carpet a high value just reflects the
+	// ambient evenly and hides the rubber and fibres.
+	SPECULAR = mix(0.1, 0.06, groove);
 	// Cloth-like sheen at grazing angles; less where it's matted down.
 	RIM = 0.3 * (1.0 - groove * 0.7);
 	RIM_TINT = 0.6;

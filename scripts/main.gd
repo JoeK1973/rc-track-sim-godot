@@ -23,6 +23,7 @@ const Designer = preload("res://scripts/designer/designer.gd")
 const DesignStore = preload("res://scripts/designer/design_store.gd")
 const Ghost = preload("res://scripts/ghost.gd")
 const Ai = preload("res://scripts/ai_driver.gd")
+const RacingLineView = preload("res://scripts/racing_line_view.gd")
 const CarpetWear = preload("res://scripts/carpet_wear.gd")
 const StartSpots = preload("res://scripts/start_spots.gd")
 
@@ -139,7 +140,11 @@ const SETTINGS_PATH := "user://settings.json"
 const COLOUR_MODES := ["linear", "aces", "filmic", "agx"]
 const COLOUR_LABELS := {"linear": "Vivid (like web)", "aces": "ACES", "filmic": "Filmic", "agx": "AgX (soft)"}
 const VR_SCALES := [1.0, 1.25, 1.5, 1.75]
+## Keys the game already uses: the racing line key can't be one of these.
+const RESERVED_KEYS := [KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_R, KEY_C,
+	KEY_SPACE, KEY_M, KEY_H, KEY_G, KEY_ESCAPE, KEY_TAB, KEY_F11, KEY_ENTER]
 var settings := {"colour": "linear", "vr_scale": 1.0, "vr_drive": false, "volume": 1.0, "fullscreen": false, "show_fps": false,
+	"line_on": false, "line_key": KEY_L, "line_style": "multi",
 	"single": {"source": "local", "mode": "open", "minutes": 5, "speed_class": "club", "ghost": true, "ai": 3, "skill": "medium", "race_laps": 5}}
 
 # Session -----------------------------------------------------------------------
@@ -332,6 +337,12 @@ func _load_settings() -> void:
 			settings.show_fps = data.show_fps
 		if data.get("vr_scale") is float:
 			settings.vr_scale = clampf(data.vr_scale, 0.5, 2.0)
+		if data.get("line_on") is bool:
+			settings.line_on = data.line_on
+		if data.get("line_key") is float and not RESERVED_KEYS.has(int(data.line_key)):
+			settings.line_key = int(data.line_key)
+		if RacingLineView.STYLES.has(data.get("line_style")):
+			settings.line_style = data.line_style
 
 
 func _save_settings() -> void:
@@ -493,10 +504,14 @@ func _build_scene_graph() -> void:
 	help_label.add_theme_font_size_override("font_size", 15)
 	help_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	help_label.add_theme_constant_override("outline_size", 5)
-	help_label.text = "Esc/Tab pause · W/↑ throttle · S/↓ brake · A D/← → steer · Space marshal · R reset · C camera · M sound · H hide help\n" \
+	_update_help_text()
+	layer.add_child(help_label)
+
+
+func _update_help_text() -> void:
+	help_label.text = "Esc/Tab pause · W/↑ throttle · S/↓ brake · A D/← → steer · Space marshal · R reset · C camera · %s racing line · M sound · H hide help\n" % OS.get_keycode_string(int(settings.line_key)) \
 		+ "Gamepad: RT throttle, LT brake, left stick steer, B reset, Y camera, Start pause\n" \
 		+ "VR: right trigger throttle, left trigger brake, stick steer, A/X reset, B camera, left Y pause"
-	layer.add_child(help_label)
 
 
 func _start_xr() -> void:
@@ -722,6 +737,9 @@ func _menu_state() -> Dictionary:
 		"vr_scale": "%d%%" % roundi(float(settings.vr_scale) * 100.0),
 		"fullscreen": settings.fullscreen,
 		"show_fps": settings.show_fps,
+		"line_on": settings.line_on,
+		"line_key": OS.get_keycode_string(int(settings.line_key)),
+		"line_style": RacingLineView.STYLE_LABELS[settings.line_style],
 		"vr_size": _vr_size_text(),
 		"vr_drive": settings.vr_drive,
 		"setup": setup,
@@ -825,6 +843,25 @@ func _on_menu_action(what: String, arg) -> void:
 		"show_fps":
 			settings.show_fps = not settings.show_fps
 			_save_settings()
+			menu.refresh(_menu_state())
+		"line_toggle":
+			_toggle_racing_line(false)
+			menu.refresh(_menu_state())
+		"line_style":
+			var li := RacingLineView.STYLES.find(settings.line_style)
+			settings.line_style = RacingLineView.STYLES[(li + 1) % RacingLineView.STYLES.size()]
+			_save_settings()
+			menu.refresh(_menu_state())
+		"line_key":
+			var key := int(arg)
+			if key < 0:
+				pass # cancelled
+			elif RESERVED_KEYS.has(key):
+				_toast("%s is already used" % OS.get_keycode_string(key))
+			else:
+				settings.line_key = key
+				_save_settings()
+				_update_help_text()
 			menu.refresh(_menu_state())
 		"volume":
 			var vi := VOLUMES.find(float(settings.volume))
@@ -1265,6 +1302,7 @@ func _process(delta: float) -> void:
 		car_visual.quaternion = quat if snap else prev_quat.slerp(quat, alpha)
 		car_visual.pose_wheels(car.steer, car.wheelSpin, car.travel)
 	_draw_ghost_and_ai(alpha)
+	_update_racing_line()
 
 	_update_camera(dt)
 	if audio != null:
@@ -1330,6 +1368,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if designer_open:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if event.physical_keycode == int(settings.line_key):
+			if session_mode != "none" and not menu_open:
+				_toggle_racing_line(true)
+			return
 		match event.physical_keycode:
 			KEY_R:
 				if session_mode != "none" and not menu_open:
@@ -1728,6 +1770,55 @@ func _update_hud() -> void:
 	hud.text = "%s%s\n%.0f km/h   %s   %s camera%s" % [line + "   " if line != "" else "", timing, speed, CarPhysics.SPEED_CLASSES[speed_class].label,
 		CAMERA_LABELS[camera_mode], "   VR" if in_vr else ""]
 	vr_hud.text = ("%d FPS\n" % roundi(Engine.get_frames_per_second()) if settings.show_fps else "") + "%s%.0f km/h\n%s\nBest %s" % [line + "\n" if line != "" else "", speed, _format_time(current), _format_time(best_lap)]
+
+
+# --- Racing line on the carpet ------------------------------------------------------------
+
+var line_view: MeshInstance3D = null
+var line_view_for := "" # what the drawn line was built for
+
+
+func _toggle_racing_line(announce: bool) -> void:
+	settings.line_on = not settings.line_on
+	_save_settings()
+	if not announce:
+		return
+	if not settings.line_on:
+		_toast("Racing line off")
+	elif not built.has_start_line:
+		_toast("No racing line: this track has no start line")
+	elif ai_line == null or ai_line_built != built:
+		_toast("Racing line on (still working it out…)")
+	elif not ai_line.ok:
+		_toast("No racing line: couldn't find the way round")
+	else:
+		_toast("Racing line on")
+
+
+## Shows, hides and (re)builds the line: it depends on the track, the car's
+## top speed (class and gearing) and the colour style.
+func _update_racing_line() -> void:
+	var ready: bool = ai_line != null and ai_line_built == built and ai_line.ok
+	var show: bool = settings.line_on and session_mode != "none" and ready and world != null
+	if line_view != null and not is_instance_valid(line_view):
+		line_view = null
+	if not show:
+		if line_view != null:
+			line_view.visible = false
+		return
+	var cls: Dictionary = CarPhysics.SPEED_CLASSES[speed_class]
+	var top := float(cls.maxSpeed) * derived.maxSpeedFactor
+	var drive := float(cls.drive) * derived.driveFactor
+	var key := "%d %s %.4f %.4f %s" % [ai_line.get_instance_id(), speed_class, top, drive, settings.line_style]
+	if line_view == null or line_view.get_parent() != world:
+		line_view = RacingLineView.new()
+		line_view.name = "RacingLine"
+		world.add_child(line_view)
+		line_view_for = ""
+	if key != line_view_for:
+		line_view.build(ai_line, top, drive, settings.line_style)
+		line_view_for = key
+	line_view.visible = true
 
 
 func _toast(message: String) -> void:

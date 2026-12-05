@@ -394,6 +394,11 @@ to regenerate `data/setup_fields.json`.
   depth-weighted impulse, so a square hit stays square. A car still on its
   side or roof after 3 s is put back on its wheels where it is (a marshal);
   Space / R does it at once. Online packets carry height, roll and pitch.
+- **Racing line** (`scripts/racing_line_view.gd`): L (or the key chosen in
+  Options › Controls) draws the computer drivers' line on the carpet, in
+  one colour or coloured by what to do: red brake, blue coast, green power.
+  That comes from a speed plan for your car (corner grip, the motor's pull
+  for your class and gearing, braking), so it changes with class and FDR.
 - The car weighs 1.3 kg ready to race. Classes are set by motor kV on a 2S
   LiPo (7.4 V): Beginner 2300kV, Club 3450kV, Modified 5000kV. Top speed is
   the motor's no-load speed through the final drive on the setup sheet

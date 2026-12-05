@@ -24,7 +24,7 @@ static var FONT_BOLD: Font = UiStyle.FONT_BOLD
 
 ## Asks the main scene to do something: "resume", "reset", "marshal",
 ## "restart", "main_menu", "start" (session dict), "prefs" (single player
-## choices), "open_file", "camera" (mode), "colour", "vr_scale", "fullscreen", "show_fps", "volume",
+## choices), "open_file", "camera" (mode), "colour", "vr_scale", "fullscreen", "show_fps", "volume", "line_toggle", "line_style", "line_key" (keycode, -1 cancelled),
 ## "vr", "vr_drive", "recentre", "setup" (setup dictionary, after every change
 ## on the setup sheet), "quit"; online rooms: "online_host" (session dict),
 ## "online_join" (code), "online_leave", "online_start_race", "online_laps" (n),
@@ -85,6 +85,10 @@ var _scale_button: Button
 var _sound_button: Button
 var _fullscreen_button: Button
 var _fps_button: Button
+var _line_button: Button
+var _line_key_button: Button
+var _line_style_button: Button
+var _waiting_for_key := false # the next key pressed becomes the racing line key
 var _size_label: Label
 var _device_box: VBoxContainer
 var _vr_drive: CheckBox
@@ -218,6 +222,15 @@ func _row(parent: Control) -> HBoxContainer:
 ## would count as "accept"). The sim polls controllers, so nothing else needs these events.
 func _input(event: InputEvent) -> void:
 	if not is_visible_in_tree():
+		return
+	# Choosing the racing line key: the next key pressed (Esc cancels).
+	if _waiting_for_key and event is InputEventKey and event.pressed and not event.echo:
+		get_viewport().set_input_as_handled()
+		_waiting_for_key = false
+		if event.physical_keycode == KEY_ESCAPE:
+			action.emit("line_key", -1)
+		else:
+			action.emit("line_key", event.physical_keycode)
 		return
 	# Reset/camera steps: a key works too (some controllers send keystrokes).
 	if (_step == "reset" or _step == "camera") and _pages.wizard.visible and event is InputEventKey 			and event.pressed and not event.echo and event.physical_keycode != KEY_ESCAPE:
@@ -609,6 +622,15 @@ func _build_options(p: VBoxContainer) -> void:
 	_sound_button = _button("", func() -> void: action.emit("volume", null), _row(p))
 	_section(p, "Controls")
 	_button("Controllers…", func() -> void: go("devices"), _row(p))
+	r = HFlowContainer.new()
+	r.add_theme_constant_override("h_separation", 10)
+	r.add_theme_constant_override("v_separation", 10)
+	p.add_child(r)
+	_line_button = _button("", func() -> void: action.emit("line_toggle", null), r)
+	_line_key_button = _button("", func() -> void:
+		_waiting_for_key = true
+		_line_key_button.text = "Racing line key: press a key… (Esc cancels)", r)
+	_line_style_button = _button("", func() -> void: action.emit("line_style", null), r)
 	p.add_child(_label("Keyboard: W/↑ throttle, S/↓ brake, A D/← → steer, R reset, C camera, Space marshal, M sound, Esc pause, F11 fullscreen. Gamepads work without setup; transmitter dongles and Arduino joysticks need a one-off setup in Controllers.", 17, Color(0.6, 0.62, 0.66)))
 	_spacer(p)
 	_button("Back", back, _row(p))
@@ -736,6 +758,10 @@ func refresh(s: Dictionary) -> void:
 	_sound_button.text = "Sound: " + s.volume
 	_fullscreen_button.text = "Fullscreen: %s (F11)" % ("On" if s.get("fullscreen", false) else "Off")
 	_fps_button.text = "FPS counter: %s" % ("On" if s.get("show_fps", false) else "Off")
+	_waiting_for_key = false
+	_line_button.text = "Racing line: %s" % ("On" if s.get("line_on", false) else "Off")
+	_line_key_button.text = "Racing line key: %s" % s.get("line_key", "L")
+	_line_style_button.text = "Line colour: %s" % s.get("line_style", "")
 	_size_label.text = s.vr_size
 	if s.has("setup"):
 		_pages.setup.set_setup(s.setup)

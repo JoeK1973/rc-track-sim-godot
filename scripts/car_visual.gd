@@ -23,6 +23,10 @@ var _body_atlas := true # the converted body (atlas) rather than the Blender one
 var _touring := false # the touring car model (touring_car.glb)
 var _touring_blaze: Texture2D # its own body texture (the blaze livery)
 var front_pivots: Array[Node3D] = []
+var pivots: Array[Node3D] = [] # FR, FL, RR, RL
+var pivot_heights: Array[float] = []
+## pivots[i] uses the physics' wheel travel[TRAVEL_INDEX[i]] (FL, FR, RL, RR).
+const TRAVEL_INDEX := [1, 0, 3, 2]
 var spinners: Array[Node3D] = []
 
 
@@ -139,6 +143,8 @@ func _ready() -> void:
 		pivot.add_child(spinner)
 		add_child(pivot)
 		spinners.append(spinner)
+		pivots.append(pivot)
+		pivot_heights.append(pivot.position.y)
 		if place[2]:
 			front_pivots.append(pivot)
 
@@ -231,9 +237,14 @@ func set_livery(id: String) -> void:
 	_body_material.roughness = 0.38 if livery == "silver" else 0.32
 
 
-func pose_wheels(steer: float, wheel_spin: float) -> void:
+## travel: each wheel's suspension travel from ride height (m, FL FR RL RR),
+## or empty to leave them at ride height.
+func pose_wheels(steer: float, wheel_spin: float, travel: Array = []) -> void:
 	if front_pivots.size() < 2:
 		return
+	if travel.size() == 4:
+		for i in pivots.size():
+			pivots[i].position.y = pivot_heights[i] + float(travel[TRAVEL_INDEX[i]])
 	var lock_ratio := minf(1.0, absf(steer) / CarPhysics.MAX_STEER)
 	var sgn := signf(steer)
 	var inner := sgn * lock_ratio * CarPhysics.MAX_STEER_INNER

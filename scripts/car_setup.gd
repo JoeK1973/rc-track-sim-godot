@@ -98,6 +98,18 @@ class Derived:
 	var rearBrakeGrip := 0.0
 	var yawDamping := 0.012
 	var toeDrag := 0.0
+	# The sprung wheels (3D model): per-wheel spring rate (N/m) and damping
+	# (N s/m), anti-roll bar (N m/rad per axle), droop and ride height (m).
+	var kWheelF := 450.0
+	var kWheelR := 450.0
+	var cWheelF := 13.0
+	var cWheelR := 13.0
+	var kBarF := 0.0
+	var kBarR := 0.0
+	var droopF := 0.0015
+	var droopR := 0.002
+	var rideF := 0.005
+	var rideR := 0.0055
 
 
 const NOMINAL_LENGTH := 0.257
@@ -322,4 +334,16 @@ static func derive(setup: Dictionary) -> Derived:
 	out.rearBrakeGrip = rear_brake_grip
 	out.yawDamping = 0.012 * minf(3.0, maxf(0.2, 1.0 + yaw))
 	out.toeDrag = 0.035 * maxf(0.0, float(rear.toe))
+	var wheel_rate := func(axle: Dictionary) -> float:
+		return 450.0 * (float(axle.spring) / 2.6) * float(SHOCK_POSITION_RATE[axle.shockPosition])
+	out.kWheelF = wheel_rate.call(front)
+	out.kWheelR = wheel_rate.call(rear)
+	out.cWheelF = 13.0 * damping(front)
+	out.cWheelR = 13.0 * damping(rear)
+	out.kBarF = bar_roll.call(front)
+	out.kBarR = bar_roll.call(rear)
+	out.droopF = droop_f / 1000.0
+	out.droopR = droop_r / 1000.0
+	out.rideF = float(front.rideHeight) / 1000.0
+	out.rideR = float(rear.rideHeight) / 1000.0
 	return out

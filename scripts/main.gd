@@ -83,6 +83,8 @@ var accumulator := 0.0
 var prev_x := 0.0
 var prev_y := 0.0
 var prev_heading := 0.0
+var prev_origin := Vector3.ZERO # the car model's origin and orientation before the last step
+var prev_quat := Quaternion.IDENTITY
 var view_x := 0.0
 var view_y := 0.0
 var view_heading := 0.0
@@ -1222,7 +1224,11 @@ func _process(delta: float) -> void:
 		prev_x = car.x
 		prev_y = car.y
 		prev_heading = car.heading
+		prev_origin = CarPhysics.view_origin(car)
+		prev_quat = CarPhysics.view_quat(car)
 		CarPhysics.step_car(car, input[0], input[1], input[2], speed_class, PHYSICS_DT, colliders, derived)
+		if CarPhysics.update_tipped(car, PHYSICS_DT):
+			_toast("Marshal")
 		sim_time += PHYSICS_DT
 		_update_laps()
 		if ghost_on and lap_start != null:
@@ -1238,7 +1244,7 @@ func _process(delta: float) -> void:
 	if online != null:
 		online.update_event()
 		online.update({"x": car.x, "y": car.y, "heading": car.heading, "vx": car.vx, "vy": car.vy,
-			"yawRate": car.yawRate, "steer": car.steer, "wheelSpin": car.wheelSpin},
+			"yawRate": car.yawRate, "steer": car.steer, "wheelSpin": car.wheelSpin, "z": car.z, "roll": car.roll, "pitch": car.pitch},
 			{"laps": laps if race.active else 0, "lastCross": race.last_cross if race.active else -1.0})
 
 	# Where the car is drawn: between the last two physics steps, matching the
@@ -1250,13 +1256,14 @@ func _process(delta: float) -> void:
 	view_heading = car.heading if jumped else prev_heading + (car.heading - prev_heading) * alpha
 	if car_visual != null:
 		car_visual.visible = not watching
-		car_visual.position = Vector3(view_x, 0, view_y)
-		# A touch of body roll for feel, about the car's own long axis (+x
-		# forward, +z right). The body leans out of the corner: turning right
-		# (lateral_g > 0) the left side goes down, a negative turn about +x.
-		var lateral_g := car.yawRate * car.forwardSpeed
-		car_visual.rotation = Vector3(-clampf(lateral_g * 0.004, -0.06, 0.06), -view_heading, 0)
-		car_visual.pose_wheels(car.steer, car.wheelSpin)
+		# The body as the physics has it: pitch, roll, airborne, upside down.
+		var origin := CarPhysics.view_origin(car)
+		var quat := CarPhysics.view_quat(car)
+		# Snap after a reset or marshal (or before the first step).
+		var snap := jumped or prev_origin.distance_to(origin) > 0.1 or prev_quat.dot(quat) ** 2 < 0.5
+		car_visual.position = origin if snap else prev_origin.lerp(origin, alpha)
+		car_visual.quaternion = quat if snap else prev_quat.slerp(quat, alpha)
+		car_visual.pose_wheels(car.steer, car.wheelSpin, car.travel)
 	_draw_ghost_and_ai(alpha)
 
 	_update_camera(dt)
@@ -2189,14 +2196,16 @@ func _update_remotes() -> void:
 			r.seen = now
 			var p: Dictionary = other.pose
 			r.visual.visible = true
-			r.visual.position = Vector3(p.x, 0, p.y)
-			r.visual.rotation = Vector3(0, -p.heading, 0)
-			r.visual.pose_wheels(p.steer, p.wheelSpin)
 			var other_car := CarPhysics.create_state(p.x, p.y, p.heading)
+			CarPhysics.set_orientation(other_car, p.heading, float(p.get("roll", 0.0)), float(p.get("pitch", 0.0)))
+			other_car.z = float(p.get("z", other_car.rest_h))
 			other_car.vx = float(p.get("vx", 0.0))
 			other_car.vy = float(p.get("vy", 0.0))
 			other_car.yawRate = float(p.get("yawRate", 0.0))
 			remote_states.append(other_car)
+			r.visual.position = CarPhysics.view_origin(other_car)
+			r.visual.quaternion = CarPhysics.view_quat(other_car)
+			r.visual.pose_wheels(p.steer, p.wheelSpin)
 	for id in remotes.keys():
 		var r: Dictionary = remotes[id]
 		if r.seen != now:
@@ -2233,7 +2242,9 @@ func _start_ai_race(cfg: Dictionary) -> bool:
 	var spots := _start_spots(count + 1, false)
 	ai_grid_ahead = spots.ahead
 	for i in count:
-		var d := Ai.AiDriver.new(ai_line, skill, randf_range(0.97, 1.03))
+		# Most of the motor's no-load speed, as a car really reaches on a straight.
+		var top := float(CarPhysics.SPEED_CLASSES[speed_class].maxSpeed) * derived.maxSpeedFactor * 0.92
+		var d := Ai.AiDriver.new(ai_line, skill, randf_range(0.97, 1.03), top)
 		d.name = AI_NAMES[i]
 		d.livery = AI_LIVERIES[i]
 		d.start_index = start_index
@@ -2294,7 +2305,10 @@ func _step_ai(dt: float) -> void:
 		if ai_tick % 5 == 0:
 			d.ctl = d.control(dt * 5.0)
 		d.prev = Vector3(d.car.x, d.car.y, d.car.heading)
+		d.prev_o = CarPhysics.view_origin(d.car)
+		d.prev_q = CarPhysics.view_quat(d.car)
 		CarPhysics.step_car(d.car, d.ctl[0], d.ctl[1], d.ctl[2], speed_class, dt, colliders, derived)
+		CarPhysics.update_tipped(d.car, dt)
 		if d.check_stuck(dt):
 			d.prev = Vector3(d.car.x, d.car.y, d.car.heading)
 			d.previous_side = _line_side(d.car.x, d.car.y)
@@ -2372,12 +2386,12 @@ func _draw_ghost_and_ai(alpha: float) -> void:
 	for d in ai_cars:
 		var c = d.car
 		var p: Vector3 = d.prev
-		var x: float = lerpf(p.x, c.x, alpha)
-		var y: float = lerpf(p.y, c.y, alpha)
-		d.visual.position = Vector3(x, 0, y)
-		var lateral_g: float = c.yawRate * c.forwardSpeed
-		d.visual.rotation = Vector3(-clampf(lateral_g * 0.004, -0.06, 0.06), -lerp_angle(p.z, c.heading, alpha), 0)
-		d.visual.pose_wheels(c.steer, c.wheelSpin)
+		var jumped := Vector2(c.x - p.x, c.y - p.y).length() > 0.1 # back on the line
+		var origin := CarPhysics.view_origin(c)
+		var quat := CarPhysics.view_quat(c)
+		d.visual.position = origin if jumped else (d.prev_o as Vector3).lerp(origin, alpha)
+		d.visual.quaternion = quat if jumped else (d.prev_q as Quaternion).slerp(quat, alpha)
+		d.visual.pose_wheels(c.steer, c.wheelSpin, c.travel)
 
 
 # --- Lap records (leaderboards on website tracks) ---------------------------------------

@@ -106,7 +106,9 @@ their own rc-track-sim account.
   solid: you can bump into them. Car-to-car contact
   (`CarPhysics.collide_cars`, the same as the website's `collideCars`) is a
   two-body impulse: equal and opposite, from the relative speed at the
-  contact, with the spin it gives about each car's centre of mass, a soft
+  contact between the cars' collision spheres, with the spin it gives each
+  car in all three axes (a wheel hitting another car's side above its centre
+  of mass can roll it over), a soft
   knock (restitution 0.2, against 0.35 for barriers) and a little rub between
   shells; the tyre model then fights any sideways slide. Against the computer
   cars both cars move; online each game moves only its own car, by its share
@@ -380,13 +382,30 @@ to regenerate `data/setup_fields.json`.
 
 ## Checks done
 
+- **The car is a 3D body** (`scripts/car_physics.gd`, the same as the
+  website's `carPhysics.ts`): a rigid body on four sprung wheels (preloaded
+  springs with droop, dampers, anti-roll bars from the setup sheet), so it
+  pitches, rolls, lands from bumps and can tip over, roll or end up on its
+  side or roof. The tyre grip model is the one from before, fed with the
+  loads the springs really carry; handling numbers (acceleration, braking,
+  1.3 g cornering, steering response) match the old flat model. Barriers are
+  solids with height (beams 66 mm, fence 180 mm), the car is a set of
+  collision spheres (shell, bumper, wheels), and each contact is one
+  depth-weighted impulse, so a square hit stays square. A car still on its
+  side or roof after 3 s is put back on its wheels where it is (a marshal);
+  Space / R does it at once. Online packets carry height, roll and pitch.
+- The car weighs 1.3 kg ready to race. Classes are set by motor kV on a 2S
+  LiPo (7.4 V): Beginner 2300kV, Club 3450kV, Modified 5000kV. Top speed is
+  the motor's no-load speed through the final drive on the setup sheet
+  (Club at the default 5.5:1 is about 15.6 m/s, 56 km/h), and the pull falls
+  away towards it like a real motor's torque curve.
 - **Physics matches the TypeScript exactly**: `tools/physics_check.gd` and
   `tools/physics_check_ts.mjs` drive the same track with the same scripted
   inputs (12 s at full throttle into the fence, plus 16 s of cornering,
   braking and barrier contacts in the Beginner class) and compare start pose,
   start line, car state every 1–1.6 s and four marshal poses. Largest
   difference: 4e-11 m (print rounding).
-- Cost: about 36 µs per physics step in GDScript, about 2% of one core at
+- Cost: about 45 µs per physics step in GDScript, about 2% of one core at
   500 Hz; the marshal's distance field builds in about 70 ms (on a thread).
 - Desktop run on the RX 6800: all four cameras render, the car drives and
   lap timing starts at the line. Firestore-format export files load.

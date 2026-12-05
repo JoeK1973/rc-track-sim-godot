@@ -35,7 +35,7 @@ const TIMED_FINISH_WINDOW_MS := 40000.0
 ## for the last one to reach the line.
 const RELEASE_MS := 1000.0
 const ROLL_IN_MS := 15000.0
-const PACKET_FLOATS := 11
+const PACKET_FLOATS := 14
 const LAP_OPTIONS := [3, 5, 10, 15, 20]
 
 var connection: RoomConnection
@@ -235,7 +235,8 @@ func _on_state(from_id: String, packet: PackedByteArray) -> void:
 		return
 	var f := packet.slice(4, 4 + PACKET_FLOATS * 4).to_float32_array()
 	var s := {"at": RoomConnection.now_ms(), "x": f[0], "y": f[1], "heading": f[2], "vx": f[3], "vy": f[4],
-		"yawRate": f[5], "steer": f[6], "wheelSpin": f[7], "laps": f[8], "lastCross": f[9], "finishTime": f[10]}
+		"yawRate": f[5], "steer": f[6], "wheelSpin": f[7], "laps": f[8], "lastCross": f[9], "finishTime": f[10],
+		"z": f[11], "roll": f[12], "pitch": f[13]}
 	for v in f:
 		if not is_finite(v):
 			return
@@ -432,7 +433,7 @@ func _ping() -> void:
 
 
 ## Every frame: send our car (30 a second), keep the clock synced, update standings.
-## pose: {x, y, heading, vx, vy, yawRate, steer, wheelSpin}; race: {laps, lastCross}.
+## pose: {x, y, heading, vx, vy, yawRate, steer, wheelSpin, z, roll, pitch}; race: {laps, lastCross}.
 func update(pose: Dictionary, race: Dictionary) -> void:
 	var now := RoomConnection.now_ms()
 	if not is_host() and connected and now - _last_ping > 2000.0:
@@ -440,7 +441,8 @@ func update(pose: Dictionary, race: Dictionary) -> void:
 	if now - _last_sent >= SEND_INTERVAL_MS:
 		_last_sent = now
 		var floats := PackedFloat32Array([pose.x, pose.y, pose.heading, pose.vx, pose.vy, pose.yawRate,
-			pose.steer, pose.wheelSpin, race.laps, race.lastCross, _finish_times.get(self_id, -1.0)])
+			pose.steer, pose.wheelSpin, race.laps, race.lastCross, _finish_times.get(self_id, -1.0),
+			pose.z, pose.roll, pose.pitch])
 		var packet := PackedByteArray([maxi(0, connection.index_for(self_id)), maxi(0, LIVERY_IDS.find(livery)), 0, 0])
 		packet.append_array(floats.to_byte_array())
 		connection.send_state(packet)
@@ -541,9 +543,12 @@ func remote_cars() -> Array:
 			var t: float = (render_at - a.at) / maxf(1.0, b.at - a.at)
 			var dh: float = b.heading - a.heading
 			dh = atan2(sin(dh), cos(dh))
+			var dr: float = b.roll - a.roll
+			dr = atan2(sin(dr), cos(dr))
 			pose = {"x": lerpf(a.x, b.x, t), "y": lerpf(a.y, b.y, t), "heading": a.heading + dh * t,
 				"vx": lerpf(a.vx, b.vx, t), "vy": lerpf(a.vy, b.vy, t), "yawRate": b.yawRate,
-				"steer": lerpf(a.steer, b.steer, t), "wheelSpin": lerpf(a.wheelSpin, b.wheelSpin, t)}
+				"steer": lerpf(a.steer, b.steer, t), "wheelSpin": lerpf(a.wheelSpin, b.wheelSpin, t),
+				"z": lerpf(a.z, b.z, t), "roll": a.roll + dr * t, "pitch": lerpf(a.pitch, b.pitch, t)}
 		else:
 			# Newer than our newest packet: carry on a little along its velocity.
 			var last: Dictionary = list[list.size() - 1]

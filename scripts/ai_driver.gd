@@ -274,10 +274,13 @@ class AiDriver:
 	var finished := false
 	var finish_time := 0.0
 	var prev := Vector3.ZERO # x, y, heading before the last step
+	var prev_o := Vector3.ZERO # the model's origin and orientation before the last step
+	var prev_q := Quaternion.IDENTITY
 	var ctl := [0.0, 0.0, 0.0] # the last control()
 	var start_index := 0 # the line point at the start line
 
-	func _init(racing_line: RacingLine, skill_level: Dictionary, grip_scale := 1.0) -> void:
+	## top_speed: the fastest the car gets on a straight (m/s).
+	func _init(racing_line: RacingLine, skill_level: Dictionary, grip_scale := 1.0, top_speed := 12.0) -> void:
 		line = racing_line
 		skill = skill_level
 		phase = randf() * TAU
@@ -286,7 +289,7 @@ class AiDriver:
 		var a_lat: float = CarPhysics.G * float(skill.grip) * grip_scale
 		speeds.resize(n)
 		for i in n:
-			speeds[i] = minf(12.0, sqrt(a_lat / maxf(line.curvature[i], 1e-3)))
+			speeds[i] = minf(top_speed, sqrt(a_lat / maxf(line.curvature[i], 1e-3)))
 		for lap in 2:
 			for k in n:
 				var i := n - 1 - k
@@ -320,7 +323,8 @@ class AiDriver:
 
 	## Back onto the line if the car has been stuck against something.
 	func check_stuck(dt: float) -> bool:
-		if absf(car.forwardSpeed) < 0.25:
+		# On its side or roof the marshal (CarPhysics.update_tipped) deals with it.
+		if absf(car.forwardSpeed) < 0.25 and car.upright >= CarPhysics.UPRIGHT_LIMIT:
 			stuck += dt
 		else:
 			stuck = 0.0

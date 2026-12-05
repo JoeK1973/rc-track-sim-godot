@@ -27,10 +27,13 @@ const CarSetup = preload("res://scripts/car_setup.gd")
 ## motor's torque curve); the setup's FDR scales it (maxSpeedFactor).
 const SPEED_PER_KV := 7.7 / 5.5 / 60.0 * TAU * 0.032
 ## drive: pull at a standstill per kg (m/s²) before grip limits it.
+## steer: share of the steering lock the class gets; front: front tyre grip
+## (beginner cars run a gentler dual rate and a safer, understeery setup,
+## plus a 90% ESC throttle limit on top speed).
 const SPEED_CLASSES := {
-	"beginner": {"label": "Beginner (2300kV)", "kv": 2300.0, "maxSpeed": 2300.0 * SPEED_PER_KV, "drive": 11.0},
-	"club": {"label": "Club (3450kV)", "kv": 3450.0, "maxSpeed": 3450.0 * SPEED_PER_KV, "drive": 16.0},
-	"modified": {"label": "Modified (5000kV)", "kv": 5000.0, "maxSpeed": 5000.0 * SPEED_PER_KV, "drive": 19.0},
+	"beginner": {"label": "Beginner (2300kV)", "kv": 2300.0, "maxSpeed": 2300.0 * SPEED_PER_KV * 0.9, "drive": 10.0, "steer": 0.88, "front": 0.92},
+	"club": {"label": "Club (3450kV)", "kv": 3450.0, "maxSpeed": 3450.0 * SPEED_PER_KV, "drive": 16.0, "steer": 1.0, "front": 1.0},
+	"modified": {"label": "Modified (5000kV)", "kv": 5000.0, "maxSpeed": 5000.0 * SPEED_PER_KV, "drive": 19.0, "steer": 1.0, "front": 1.0},
 }
 
 const MASS := 1.3 # ready to race, with battery
@@ -76,6 +79,11 @@ const FENCE_HEIGHT := 0.18
 const RESTITUTION := 0.3
 const SHELL_RESTITUTION := 0.2
 const FRICTION := 0.25
+## Corner markers: rubber dishes 30 cm across and 10 mm high, flush with the
+## carpet at the rim, a shallow parabola to the middle. Cars drive over them.
+const BUMP_RADIUS := 0.15
+const BUMP_HEIGHT := 0.010
+static var FLAT := PackedFloat64Array([0.0, 0.0]) # ground_at off the markers (doubles, unlike Vector2)
 ## How far any collision sphere reaches from the car's centre (plus margin).
 const CAR_REACH := 0.3
 
@@ -375,16 +383,45 @@ static func _push(acc: Acc, ax: float, ay: float, az: float, fx: float, fy: floa
 
 
 ## A body point (body frame) against the carpet: returns the load it takes.
-static func _ground_point(car: State, R: PackedFloat64Array, acc: Acc, bx: float, by: float, bz: float, scale: float, mu: float) -> float:
+## Height of the carpet surface (m, up) at x, y with the corner markers,
+## and how fast it rises under something moving at vx, vy: [h, dh/dt].
+static func ground_at(bumps: PackedFloat64Array, x: float, y: float, vx: float, vy: float) -> PackedFloat64Array:
+	var r2 := BUMP_RADIUS * BUMP_RADIUS
+	for k in range(0, bumps.size(), 2):
+		var dx := x - bumps[k]
+		var dy := y - bumps[k + 1]
+		var d2 := dx * dx + dy * dy
+		if d2 < r2:
+			var g := -2.0 * BUMP_HEIGHT / r2 # dh/dr / r
+			return PackedFloat64Array([BUMP_HEIGHT * (1.0 - d2 / r2), g * (dx * vx + dy * vy)])
+	return FLAT
+
+
+## The corner markers near the car this step (empty when none are close).
+static func _near_bumps(car: State, colliders) -> PackedFloat64Array:
+	var out := PackedFloat64Array()
+	if colliders == null:
+		return out
+	var bumps: PackedFloat64Array = colliders.bumps
+	var reach := BUMP_RADIUS + CAR_REACH + 0.05
+	for k in range(0, bumps.size(), 2):
+		if absf(bumps[k] - car.x) < reach and absf(bumps[k + 1] - car.y) < reach:
+			out.append_array([bumps[k], bumps[k + 1]])
+	return out
+
+
+static func _ground_point(car: State, R: PackedFloat64Array, acc: Acc, bx: float, by: float, bz: float, scale: float, mu: float,
+		bumps := PackedFloat64Array()) -> float:
 	var ax := R[0] * bx + R[1] * by + R[2] * bz
 	var ay := R[3] * bx + R[4] * by + R[5] * bz
 	var az := R[6] * bx + R[7] * by + R[8] * bz
-	var pen := az - car.z # how far below the carpet
-	if pen <= 0.0:
-		return 0.0
 	var pvx := car.vx + car.wy * az - car.yawRate * ay
 	var pvy := car.vy + car.yawRate * ax - car.wx * az
-	var pvz := -car.vz + car.wx * ay - car.wy * ax
+	var ground: PackedFloat64Array = FLAT if bumps.is_empty() else ground_at(bumps, car.x + ax, car.y + ay, pvx, pvy)
+	var pen := az - car.z + ground[0] # how far below the carpet
+	if pen <= 0.0:
+		return 0.0
+	var pvz := -car.vz + car.wx * ay - car.wy * ax + ground[1]
 	var n := maxf(0.0, (GROUND_K * pen + GROUND_C * pvz) * scale)
 	if n <= 0.0:
 		return 0.0
@@ -438,6 +475,7 @@ static func step_car(car: State, throttle_in_raw: float, brake_raw: float, steer
 	var comp: Array = [0.0, 0.0, 0.0, 0.0]
 	var rate: Array = [0.0, 0.0, 0.0, 0.0]
 	var arm: Array = [] # each hub's arm from the centre of mass, world frame
+	var bumps := _near_bumps(car, colliders)
 	for i in 4:
 		var is_front := i < 2
 		var bx := s.a if is_front else -s.b
@@ -449,8 +487,13 @@ static func step_car(car: State, throttle_in_raw: float, brake_raw: float, steer
 		var az := R[6] * bx + R[7] * by + R[8] * bz
 		arm.append_array([ax, ay, az])
 		if dZ > UPRIGHT_LIMIT:
-			comp[i] = (WHEEL_RADIUS + az - car.z) / dZ
-			rate[i] = (-car.vz + car.wx * ay - car.wy * ax) / dZ
+			# A corner marker under the tyre lifts it (and pushes the wheel up
+			# as the car runs onto it).
+			var ground: PackedFloat64Array = FLAT
+			if not bumps.is_empty():
+				ground = ground_at(bumps, car.x + ax, car.y + ay, car.vx - car.yawRate * ay, car.vy + car.yawRate * ax)
+			comp[i] = (WHEEL_RADIUS + az - car.z + ground[0]) / dZ
+			rate[i] = (-car.vz + car.wx * ay - car.wy * ax + ground[1]) / dZ
 		else:
 			comp[i] = -1.0
 	var loads: Array = [0.0, 0.0, 0.0, 0.0]
@@ -503,7 +546,7 @@ static func step_car(car: State, throttle_in_raw: float, brake_raw: float, steer
 	var steer_limit := minf(max_steer, peak_slip * 1.1 + (L * s.mu * G) / maxf(1.0, u * u))
 	if front_now.peak <= 1e-6:
 		steer_limit = max_steer
-	var target_steer := clampf(steer_in, -1.0, 1.0) * steer_limit
+	var target_steer := clampf(steer_in, -1.0, 1.0) * steer_limit * float(cls.steer)
 	var servo_rate := 10.5 # rad/s: a 0.10 s/60° servo
 	car.steer += clampf(target_steer - car.steer, -servo_rate * dt, servo_rate * dt)
 	var delta := car.steer
@@ -519,7 +562,7 @@ static func step_car(car: State, throttle_in_raw: float, brake_raw: float, steer
 	var camber_f := camber_grip(s.camberF + roll_deg * 0.7 - caster_gain)
 	var camber_r := camber_grip(s.camberR + roll_deg * 0.7)
 
-	var front := axle_grip(load_front, lat_transfer_f, s.mu, s.cornerF, camber_f * _phase_grip(s.gripF, on_power, off_power, 0.0))
+	var front := axle_grip(load_front, lat_transfer_f, s.mu, s.cornerF, camber_f * _phase_grip(s.gripF, on_power, off_power, 0.0) * float(cls.front))
 	var rear := axle_grip(load_rear, lat_transfer_r, s.mu, s.cornerR, camber_r * _phase_grip(s.gripR, on_power, off_power, brake * s.rearBrakeGrip))
 
 	# Longitudinal forces -------------------------------------------------------
@@ -622,12 +665,12 @@ static func step_car(car: State, throttle_in_raw: float, brake_raw: float, steer
 	var plate := s.h - ride
 	for px: float in [0.15, -0.15]:
 		for py: float in [-0.07, 0.07]:
-			_ground_point(car, R, acc, px, py, plate, 1.0, SHELL_FRICTION)
+			_ground_point(car, R, acc, px, py, plate, 1.0, SHELL_FRICTION, bumps)
 	for p: Array in BODY_POINTS:
-		_ground_point(car, R, acc, p[0], p[1], s.h - float(p[2]), 1.0, SHELL_FRICTION)
+		_ground_point(car, R, acc, p[0], p[1], s.h - float(p[2]), 1.0, SHELL_FRICTION, bumps)
 	if dZ < 0.9:
 		for p: Array in SHELL_POINTS:
-			_ground_point(car, R, acc, p[0], p[1], s.h - float(p[2]), 1.0, SHELL_FRICTION)
+			_ground_point(car, R, acc, p[0], p[1], s.h - float(p[2]), 1.0, SHELL_FRICTION, bumps)
 	if blend < 1.0:
 		# The lowest point of each tyre's outer face.
 		var len := sqrt(R[6] * R[6] + R[8] * R[8])
@@ -638,7 +681,7 @@ static func step_car(car: State, throttle_in_raw: float, brake_raw: float, steer
 			var t := s.tf if is_front else s.tr
 			var by := (t / 2.0 + TYRE_WIDTH / 2.0) * (-1.0 if i % 2 == 0 else 1.0)
 			var hub := s.h - ride - WHEEL_RADIUS + (s.rideF if is_front else s.rideR)
-			_ground_point(car, R, acc, (s.a if is_front else -s.b) + WHEEL_RADIUS * dx, by, hub + WHEEL_RADIUS * dz, 1.0 - blend, TYRE_SIDE_FRICTION)
+			_ground_point(car, R, acc, (s.a if is_front else -s.b) + WHEEL_RADIUS * dx, by, hub + WHEEL_RADIUS * dz, 1.0 - blend, TYRE_SIDE_FRICTION, bumps)
 
 	acc.fz += m * G
 

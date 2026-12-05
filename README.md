@@ -22,6 +22,13 @@ project uses the Forward+ renderer.
    wasn't, Godot can't start OpenXR later, so Enter VR restarts the app (same
    track, class and camera) with VR on; with `-- --desktop` the app starts on
    the desktop but keeps VR ready for an instant switch.
+5. **Options → VR runtime** picks which OpenXR runtime VR starts on (system
+   default, Virtual Desktop, Meta Quest Link, SteamVR… whatever Windows lists
+   as installed). The OpenXR loader only reads `XR_RUNTIME_JSON` at start-up,
+   so the sim relaunches itself with it set when the running runtime isn't the
+   one picked. Clarity of distant objects mostly comes from **VR resolution**
+   (render scale), **Anti-aliasing** (MSAA 2×/4×/8×) and, when streaming to a
+   Quest, the streamer's quality and bitrate, not from the runtime itself.
 
 Command line (after the project has been imported once):
 

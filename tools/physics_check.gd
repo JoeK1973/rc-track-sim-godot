@@ -26,7 +26,7 @@ func _initialize() -> void:
 	var built := TrackGeometry.build_track(t.pieces, t.trackLength, t.trackWidth, t.directionArrow)
 	print(_fmt(["start", built.start_x, built.start_y, built.start_heading]))
 	print(_fmt(["line", built.line_ax, built.line_ay, built.line_bx, built.line_by]))
-	var colliders := TrackColliders.new(built.segments, built.circles)
+	var colliders := TrackColliders.new(built.segments, built.circles, built.bumps())
 	var derived := CarSetup.derive(CarSetup.default_setup())
 	var car := CarPhysics.create_state(built.start_x, built.start_y, built.start_heading)
 	var dt := 1.0 / 500.0

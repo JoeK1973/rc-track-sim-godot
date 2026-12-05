@@ -7,6 +7,7 @@ const TrackGeometry = preload("res://scripts/track_geometry.gd")
 const TrackColliders = preload("res://scripts/track_colliders.gd")
 const CarPhysics = preload("res://scripts/car_physics.gd")
 const CarSetup = preload("res://scripts/car_setup.gd")
+const XrRuntimes = preload("res://scripts/xr_runtimes.gd")
 const LaneLine = preload("res://scripts/lane_line.gd")
 const HallBuilder = preload("res://scripts/hall_builder.gd")
 const CarVisual = preload("res://scripts/car_visual.gd")
@@ -140,10 +141,14 @@ const SETTINGS_PATH := "user://settings.json"
 const COLOUR_MODES := ["linear", "aces", "filmic", "agx"]
 const COLOUR_LABELS := {"linear": "Vivid (like web)", "aces": "ACES", "filmic": "Filmic", "agx": "AgX (soft)"}
 const VR_SCALES := [1.0, 1.25, 1.5, 1.75]
+## Multisample anti-aliasing (smooths the edges of small, distant things like
+## the car; 4× costs a little more GPU, 8× a lot more).
+const MSAA_LEVELS := [0, 2, 4, 8]
+const MSAA_MODES := {0: Viewport.MSAA_DISABLED, 2: Viewport.MSAA_2X, 4: Viewport.MSAA_4X, 8: Viewport.MSAA_8X}
 ## Keys the game already uses: the racing line key can't be one of these.
 const RESERVED_KEYS := [KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_R, KEY_C,
 	KEY_SPACE, KEY_M, KEY_H, KEY_G, KEY_ESCAPE, KEY_TAB, KEY_F11, KEY_ENTER]
-var settings := {"colour": "linear", "vr_scale": 1.0, "vr_drive": false, "volume": 1.0, "fullscreen": false, "show_fps": false,
+var settings := {"colour": "linear", "vr_scale": 1.0, "msaa": 2, "vr_runtime": "", "vr_drive": false, "volume": 1.0, "fullscreen": false, "show_fps": false,
 	"line_on": false, "line_key": KEY_L, "line_style": "multi",
 	"single": {"source": "local", "mode": "open", "minutes": 5, "speed_class": "club", "ghost": true, "ai": 3, "skill": "medium", "race_laps": 5}}
 
@@ -200,8 +205,11 @@ var _last_phase := ""
 
 func _ready() -> void:
 	_load_settings()
+	if _relaunch_for_runtime():
+		return
 	_apply_fullscreen()
 	_build_scene_graph()
+	_apply_msaa()
 	_start_xr()
 	bindings = ControllerConfig.load_bindings()
 	_build_menu()
@@ -337,6 +345,10 @@ func _load_settings() -> void:
 			settings.show_fps = data.show_fps
 		if data.get("vr_scale") is float:
 			settings.vr_scale = clampf(data.vr_scale, 0.5, 2.0)
+		if data.get("msaa") is float and MSAA_LEVELS.has(int(data.msaa)):
+			settings.msaa = int(data.msaa)
+		if data.get("vr_runtime") is String:
+			settings.vr_runtime = data.vr_runtime
 		if data.get("line_on") is bool:
 			settings.line_on = data.line_on
 		if data.get("line_key") is float and not RESERVED_KEYS.has(int(data.line_key)):
@@ -391,6 +403,59 @@ func _apply_colour() -> void:
 		env.set("tonemap_mode", ClassDB.class_get_integer_constant("Environment", mode_name))
 	else:
 		env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+
+
+func _apply_msaa() -> void:
+	get_viewport().msaa_3d = MSAA_MODES[int(settings.msaa)]
+
+
+## The VR runtime picked in Options, or "" for the system default (also when
+## the picked one has since been uninstalled).
+func _wanted_runtime() -> String:
+	var path := str(settings.vr_runtime)
+	return path if path != "" and FileAccess.file_exists(path) else ""
+
+
+## True when OpenXR is running on a different runtime from the one picked.
+func _runtime_mismatch() -> bool:
+	var want := _wanted_runtime()
+	return want != "" and not XrRuntimes.same(want, XrRuntimes.current())
+
+
+## The OpenXR loader only reads XR_RUNTIME_JSON at start-up: if another
+## runtime was picked, start again with it set (the new instance has it set,
+## so this happens once). Not with --xr-mode off, which means no VR at all.
+func _relaunch_for_runtime() -> bool:
+	if DisplayServer.get_name() == "headless" or not _runtime_mismatch():
+		return false
+	var args := OS.get_cmdline_args()
+	for i in args.size():
+		if args[i] == "--xr-mode" and i + 1 < args.size() and args[i + 1] == "off" or args[i] == "--xr-mode=off":
+			return false
+	var engine_args := PackedStringArray(args)
+	if not OS.has_feature("template") and not engine_args.has("--path"):
+		engine_args = PackedStringArray(["--path", ProjectSettings.globalize_path("res://")]) + engine_args
+	engine_args.append("--")
+	engine_args.append_array(OS.get_cmdline_user_args())
+	OS.set_environment(XrRuntimes.ENV, _wanted_runtime())
+	var pid := OS.create_instance(engine_args)
+	print("Restarting on ", XrRuntimes.label(_wanted_runtime()), ": ", engine_args, " pid ", pid)
+	if pid <= 0:
+		return false
+	set_process(false)
+	set_physics_process(false)
+	set_process_input(false)
+	set_process_unhandled_input(false)
+	get_tree().quit()
+	return true
+
+
+func _runtime_text() -> String:
+	var want := _wanted_runtime()
+	if want == "":
+		var d := XrRuntimes.system_default()
+		return "System default" + (" (%s)" % XrRuntimes.label(d) if d != "" else "")
+	return XrRuntimes.label(want)
 
 
 ## Headset render resolution relative to what the runtime recommends.
@@ -572,6 +637,11 @@ func _apply_vr(on: bool) -> void:
 ## start this time (if no headset is found it comes back on the desktop).
 func _restart_in_vr() -> void:
 	var engine_args := _restart_args()
+	var want := _wanted_runtime()
+	if want == "":
+		OS.unset_environment(XrRuntimes.ENV) # the system default
+	else:
+		OS.set_environment(XrRuntimes.ENV, want)
 	var pid := OS.create_instance(engine_args)
 	print("Restarting for VR: ", engine_args, " pid ", pid)
 	if pid <= 0:
@@ -735,6 +805,9 @@ func _menu_state() -> Dictionary:
 		"colour": COLOUR_LABELS[settings.colour],
 		"volume": "Off" if float(settings.volume) <= 0.0 else "%d%%" % roundi(float(settings.volume) * 100.0),
 		"vr_scale": "%d%%" % roundi(float(settings.vr_scale) * 100.0),
+		"msaa": "Off" if int(settings.msaa) == 0 else "%d×" % int(settings.msaa),
+		"vr_runtime": _runtime_text(),
+		"runtime_mismatch": _xr_ready() and _runtime_mismatch(),
 		"fullscreen": settings.fullscreen,
 		"show_fps": settings.show_fps,
 		"line_on": settings.line_on,
@@ -828,7 +901,7 @@ func _on_menu_action(what: String, arg) -> void:
 			if in_vr:
 				_apply_vr(false)
 				_toast("Desktop")
-			elif _xr_ready():
+			elif _xr_ready() and not _runtime_mismatch():
 				_apply_vr(true)
 				_toast("VR")
 			else:
@@ -874,6 +947,27 @@ func _on_menu_action(what: String, arg) -> void:
 			settings.vr_scale = VR_SCALES[(i + 1) % VR_SCALES.size()]
 			_apply_vr_scale()
 			_save_settings()
+			menu.refresh(_menu_state())
+		"msaa":
+			settings.msaa = MSAA_LEVELS[(MSAA_LEVELS.find(int(settings.msaa)) + 1) % MSAA_LEVELS.size()]
+			_apply_msaa()
+			_save_settings()
+			menu.refresh(_menu_state())
+		"vr_runtime":
+			# Cycle: system default, then each installed runtime.
+			var paths: Array = [""]
+			for r in XrRuntimes.available():
+				paths.append(r.path)
+			var cur := 0
+			for k in paths.size():
+				if paths[k] != "" and XrRuntimes.same(paths[k], _wanted_runtime()):
+					cur = k
+			settings.vr_runtime = paths[(cur + 1) % paths.size()]
+			_save_settings()
+			if in_vr and _runtime_mismatch():
+				_toast("Restarting on " + _runtime_text())
+				_restart_in_vr()
+				return
 			menu.refresh(_menu_state())
 		"vr_drive":
 			settings.vr_drive = bool(arg)
@@ -1048,7 +1142,7 @@ func _build_world(track: Dictionary) -> void:
 	track_width = track.trackWidth
 	rostrum_side = track.rostrum
 	built = TrackGeometry.build_track(track.pieces, track_length, track_width, track.directionArrow)
-	colliders = TrackColliders.new(built.segments, built.circles)
+	colliders = TrackColliders.new(built.segments, built.circles, built.bumps())
 
 	# Distance to the nearest barrier everywhere, for the marshal (on a thread).
 	field = LaneLine.new()

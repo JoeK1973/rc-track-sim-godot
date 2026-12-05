@@ -24,7 +24,7 @@ static var FONT_BOLD: Font = UiStyle.FONT_BOLD
 
 ## Asks the main scene to do something: "resume", "reset", "marshal",
 ## "restart", "main_menu", "start" (session dict), "prefs" (single player
-## choices), "open_file", "camera" (mode), "colour", "vr_scale", "fullscreen", "show_fps", "volume", "line_toggle", "line_style", "line_key" (keycode, -1 cancelled),
+## choices), "open_file", "camera" (mode), "colour", "vr_scale", "msaa", "vr_runtime", "fullscreen", "show_fps", "volume", "line_toggle", "line_style", "line_key" (keycode, -1 cancelled),
 ## "vr", "vr_drive", "recentre", "setup" (setup dictionary, after every change
 ## on the setup sheet), "quit"; online rooms: "online_host" (session dict),
 ## "online_join" (code), "online_leave", "online_start_race", "online_laps" (n),
@@ -82,6 +82,8 @@ var _recentre_button: Button
 var _vr_button: Button
 var _colour_button: Button
 var _scale_button: Button
+var _msaa_button: Button
+var _runtime_button: Button
 var _sound_button: Button
 var _fullscreen_button: Button
 var _fps_button: Button
@@ -612,6 +614,9 @@ func _build_options(p: VBoxContainer) -> void:
 	p.add_child(r)
 	_colour_button = _button("", func() -> void: action.emit("colour", null), r)
 	_scale_button = _button("", func() -> void: action.emit("vr_scale", null), r)
+	_msaa_button = _button("", func() -> void: action.emit("msaa", null), r)
+	_runtime_button = _button("", func() -> void: action.emit("vr_runtime", null), r)
+	_runtime_button.tooltip_text = "Which OpenXR runtime VR starts on. Changing it restarts the sim when VR is running."
 	_fullscreen_button = _button("", func() -> void: action.emit("fullscreen", null), r)
 	_fps_button = _button("", func() -> void: action.emit("show_fps", null), r)
 	_size_label = _label("", 17, Color(0.6, 0.62, 0.66))
@@ -755,6 +760,8 @@ func refresh(s: Dictionary) -> void:
 	_vr_drive.set_pressed_no_signal(s.vr_drive)
 	_colour_button.text = "Colours: " + s.colour
 	_scale_button.text = "VR resolution: " + s.vr_scale
+	_msaa_button.text = "Anti-aliasing: " + s.get("msaa", "2×")
+	_runtime_button.text = "VR runtime: " + s.get("vr_runtime", "System default")
 	_sound_button.text = "Sound: " + s.volume
 	_fullscreen_button.text = "Fullscreen: %s (F11)" % ("On" if s.get("fullscreen", false) else "Off")
 	_fps_button.text = "FPS counter: %s" % ("On" if s.get("show_fps", false) else "Off")
@@ -772,6 +779,9 @@ func refresh(s: Dictionary) -> void:
 	if s.in_vr:
 		_vr_button.text = "Exit VR (desktop)"
 		_vr_button.tooltip_text = ""
+	elif s.xr_ready and s.get("runtime_mismatch", false):
+		_vr_button.text = "Enter VR (restarts)"
+		_vr_button.tooltip_text = "VR is running on another runtime: restarts on the one picked above."
 	elif s.xr_ready:
 		_vr_button.text = "Enter VR"
 		_vr_button.tooltip_text = ""

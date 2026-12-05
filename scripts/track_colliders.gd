@@ -23,9 +23,12 @@ var _all := PackedInt32Array()
 ## Other drivers' cars (online): circles after the track's, tested everywhere.
 var _static_circles := PackedFloat64Array()
 var _dynamic := PackedInt32Array()
+## Corner markers the cars drive over: x, y pairs (CarPhysics.ground_at).
+var bumps := PackedFloat64Array()
 
 
-func _init(segs: PackedFloat64Array, circs: PackedFloat64Array) -> void:
+func _init(segs: PackedFloat64Array, circs: PackedFloat64Array, marker_bumps := PackedFloat64Array()) -> void:
+	bumps = marker_bumps
 	set_colliders(segs, circs)
 
 

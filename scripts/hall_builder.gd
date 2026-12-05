@@ -8,6 +8,7 @@ extends RefCounted
 
 const Assets = preload("res://scripts/assets.gd")
 const TrackGeometry = preload("res://scripts/track_geometry.gd")
+const CarPhysics = preload("res://scripts/car_physics.gd")
 
 ## Height of the rostrum deck above the floor (metres).
 const ROSTRUM_HEIGHT := 1.0
@@ -528,13 +529,14 @@ func _beam_mesh(length: float) -> ArrayMesh:
 	return st.commit()
 
 
-# Rubber corner markers: flat bevelled discs.
+# Rubber corner markers: shallow dishes, flush at the rim and 10 mm high in
+# the middle (the same shape the physics drives over).
 func _build_markers(track) -> void:
-	var r := TrackGeometry.MARKER_RADIUS
-	var profile := [
-		Vector2(0, 0), Vector2(r, 0), Vector2(r, 0.004), Vector2(r - 0.008, 0.011),
-		Vector2(r * 0.3, 0.012), Vector2(r * 0.22, 0.016), Vector2(0, 0.017),
-	]
+	var r := CarPhysics.BUMP_RADIUS
+	var profile := [Vector2(0, 0), Vector2(r, 0)]
+	for k in range(1, 11):
+		var rr := r * (1.0 - k / 10.0)
+		profile.append(Vector2(rr, CarPhysics.BUMP_HEIGHT * (1.0 - rr * rr / (r * r))))
 	var mesh := _lathe(profile, 40)
 	var mats := {
 		"yellow": _plain(Color8(0xf2, 0xc2, 0x18), 0.55),

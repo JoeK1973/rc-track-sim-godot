@@ -21,8 +21,16 @@ class Built:
 	var circles := PackedFloat64Array()
 	## Rendering: Array of {a: Vector2, b: Vector2, oval: bool, length: float}
 	var pipes: Array = []
-	## Rendering: Array of {c: Vector2, colour: "yellow"|"red"}
+	## Corner markers (rendering, and bumps for the physics): Array of
+	## {c: Vector2, colour: "yellow"|"red"}
 	var markers: Array = []
+
+	## The markers' centres as x, y pairs (TrackColliders' bumps).
+	func bumps() -> PackedFloat64Array:
+		var out := PackedFloat64Array()
+		for m in markers:
+			out.append_array([m.c.x, m.c.y])
+		return out
 	var start_x := 0.0
 	var start_y := 0.0
 	var start_heading := 0.0
@@ -111,7 +119,7 @@ static func build_track(pieces: Array, track_length: float, track_width: float, 
 		var cy := float(piece.get("y", 0.0)) / 100.0 * track_width
 
 		if type == "yellow-marker" or type == "red-marker":
-			circles.append_array(PackedFloat64Array([cx, cy, MARKER_RADIUS]))
+			# Rubber dishes on the carpet that cars drive over (bumps, not barriers).
 			built.markers.append({"c": Vector2(cx, cy), "colour": "yellow" if type == "yellow-marker" else "red"})
 			continue
 

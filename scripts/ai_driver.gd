@@ -8,6 +8,7 @@
 extends RefCounted
 
 const CarPhysics = preload("res://scripts/car_physics.gd")
+const OutdoorTrackGrip = preload("res://scripts/outdoor_track.gd")
 
 const GRID := 0.1 # m, the route search's grid
 const MIN_CLEAR := 0.14 # m from a barrier: room for half the car
@@ -37,6 +38,11 @@ const LIMIT_G := 1.92
 ## proper mistake at a corner (in too hot, an apex missed, a lift) and
 ## mistake_size: how big. On Frome Track 4 (club cars) the levels lap at
 ## about 12-13 s, 10.5 s and 9-9.5 s; an expert human does 8.7.
+## Planned grip (g) on sloping ground, the most (see RacingLine.set_terrain).
+const SLOPE_GRIP := 1.3
+## m from the line: further than this for a while and the driver is marshalled.
+const LOST_DISTANCE := 3.0
+
 const SKILLS := {
 	"easy": {"label": "Easy", "grip": [0.8, 0.92], "brake": [3.5, 4.5], "line_noise": [0.09, 0.06],
 		"pace_noise": [0.06, 0.045], "mistake": [0.22, 0.14], "mistake_size": [0.3, 0.22]},
@@ -104,6 +110,23 @@ class RacingLine:
 	var curvature := PackedFloat32Array()
 	var length := 0.0
 	var ok := false
+	## Outdoor tracks: the most grip (g) a driver should count on at each
+	## point, lower on banking and hills (set_terrain); empty indoors.
+	var grip_cap := PackedFloat32Array()
+
+	## Outdoors: caps the grip the drivers plan for where the ground slopes
+	## (the car is lighter over crests and twitchy onto banking).
+	func set_terrain(terrain) -> void:
+		grip_cap.resize(points.size())
+		for i in points.size():
+			var p := points[i]
+			var steep := 0.0
+			for o in [Vector2(0, 0), Vector2(0.4, 0), Vector2(-0.4, 0), Vector2(0, 0.4), Vector2(0, -0.4)]:
+				var g: PackedFloat64Array = terrain.ground(p.x + o.x, p.y + o.y, 0.0, 0.0)
+				steep = maxf(steep, sqrt(g[2] * g[2] + g[3] * g[3]))
+			# Flat asphalt: a little under its limit (the carpet's, scaled).
+			var flat: float = LIMIT_G * terrain.grip_at(p.x, p.y) * 0.95
+			grip_cap[i] = minf(flat, lerpf(flat, SLOPE_GRIP * OutdoorTrackGrip.ASPHALT_GRIP, clampf(steep / 0.12, 0.0, 1.0)))
 
 	## Finds the way round: the cheapest route on a 10 cm grid from just past
 	## the start line back to just before it (the line itself is blocked, so
@@ -450,8 +473,10 @@ class AiDriver:
 		var n := line.points.size()
 		var a_lat: float = CarPhysics.G * grip
 		speeds.resize(n)
+		var capped := line.grip_cap.size() == n
 		for i in n:
-			speeds[i] = minf(top_speed, sqrt(a_lat / maxf(line.curvature[i], 1e-3)))
+			var a := minf(a_lat, CarPhysics.G * line.grip_cap[i]) if capped else a_lat
+			speeds[i] = minf(top_speed, sqrt(a / maxf(line.curvature[i], 1e-3)))
 		for lap in 2:
 			for k in n:
 				var i := n - 1 - k
@@ -558,7 +583,10 @@ class AiDriver:
 	## Back onto the line if the car has been stuck against something.
 	func check_stuck(dt: float) -> bool:
 		# On its side or roof the marshal (CarPhysics.update_tipped) deals with it.
-		if absf(car.forwardSpeed) < 0.25 and car.upright >= CarPhysics.UPRIGHT_LIMIT:
+		# Also when it has ended up well away from the line (off on the grass
+		# of an outdoor track): a marshal puts it back.
+		var lost := index >= 0 and Vector2(car.x, car.y).distance_to(line.points[index]) > LOST_DISTANCE
+		if (absf(car.forwardSpeed) < 0.25 or lost) and car.upright >= CarPhysics.UPRIGHT_LIMIT:
 			stuck += dt
 		else:
 			stuck = 0.0

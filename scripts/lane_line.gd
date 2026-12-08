@@ -171,13 +171,17 @@ func marshal_pose(car_x: float, car_y: float, car_heading: float, travel) -> Dic
 	var px := car_x
 	var py := car_y
 	# If the car is in (or over) a barrier, step it out first.
+	# (Off an outdoor track the field is negative out on the grass: bigger
+	# steps, as far as it is, bring the car back to the asphalt.)
 	var i := 0
 	while i < 10 and at(px, py) < 0.12:
 		var away = _away_from_barrier(px, py)
 		if away == null:
 			break
-		px += float(away[0]) * 0.05
-		py += float(away[1]) * 0.05
+		var d := at(px, py)
+		var step := -d + 0.05 if d < -0.3 else 0.05
+		px += float(away[0]) * step
+		py += float(away[1]) * step
 		i += 1
 	# One step, straight across from the barrier the car is nearest to.
 	var has_across := false

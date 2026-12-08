@@ -16,6 +16,8 @@ const ControllerConfig = preload("res://scripts/controller_config.gd")
 const Menu = preload("res://scripts/menu.gd")
 const CarAudio = preload("res://scripts/car_audio.gd")
 const TimingBoard = preload("res://scripts/timing_board.gd")
+const TibshelfBoard = preload("res://scripts/tibshelf_board.gd")
+const RaceLights = preload("res://scripts/race_lights.gd")
 const GroundBake = preload("res://scripts/ground_bake.gd")
 const FirebaseClient = preload("res://scripts/firebase_client.gd")
 const RoomConnection = preload("res://scripts/online/room_connection.gd")
@@ -27,6 +29,7 @@ const Ai = preload("res://scripts/ai_driver.gd")
 const RacingLineView = preload("res://scripts/racing_line_view.gd")
 const CarpetWear = preload("res://scripts/carpet_wear.gd")
 const StartSpots = preload("res://scripts/start_spots.gd")
+const OutdoorTrack = preload("res://scripts/outdoor_track.gd")
 
 const PHYSICS_DT := 1.0 / 500.0
 const ROSTRUM_HEIGHT := HallBuilder.ROSTRUM_HEIGHT
@@ -56,6 +59,14 @@ var toast_label: Label
 var help_label: Label
 var car_visual: CarVisual
 var board: TimingBoard
+## Outdoor tracks: the club's scoreboard and the race lights box (else null).
+var club_board: TibshelfBoard
+var race_lights: RaceLights
+var gantry_lights: RaceLights
+var club_board_timer := 0.0
+var heat_no := 0
+## Car number -> [[progress, sim_time], ...] for the board's gaps.
+var progress_log := {}
 var audio: CarAudio
 var client: FirebaseClient
 var beeper: AudioStreamPlayer
@@ -75,6 +86,13 @@ var colliders: TrackColliders
 var field: LaneLine
 var field_thread: Thread
 var placement := {}
+## An outdoor track (OutdoorTrack) while one is being driven, else null.
+var outdoor = null
+var outdoor_tracks: Array = [] # the built-in outdoor tracks, for the menus
+## Height of the rostrum's deck (the hall's, or an outdoor track's).
+var rostrum_deck := ROSTRUM_HEIGHT
+var _hall_sky: Sky
+var _outdoor_sky: Sky
 
 # Simulation ------------------------------------------------------------------
 var setup := CarSetup.default_setup()
@@ -237,6 +255,7 @@ func _ready() -> void:
 	derived = CarSetup.derive(setup)
 	if args.has("class") and CarPhysics.SPEED_CLASSES.has(args["class"]):
 		speed_class = args["class"]
+	outdoor_tracks = TrackLoader.outdoor_tracks()
 	var path: String = args.get("track", "res://tracks/sample.json")
 	_open_track_file(path, int(args.get("index", "0")))
 	if args.has("camera") and args["camera"] in (VR_CAMERAS if in_vr else DESKTOP_CAMERAS):
@@ -816,9 +835,17 @@ func _host_menu() -> void:
 	_fit_vr_panel()
 
 
+## The built-in outdoor tracks not already in the loaded list.
+func _menu_outdoor_tracks() -> Array:
+	var loaded := {}
+	for t in tracks:
+		loaded[str(t.get("outdoor", ""))] = true
+	return outdoor_tracks.filter(func(t): return not loaded.has(str(t.outdoor)))
+
+
 func _menu_state() -> Dictionary:
 	return {
-		"tracks": _design_tracks() + tracks, "track_index": track_index, "speed_class": speed_class,
+		"tracks": _design_tracks() + _menu_outdoor_tracks() + tracks, "track_index": track_index, "speed_class": speed_class,
 		"camera_mode": camera_mode, "cameras": VR_CAMERAS if in_vr else DESKTOP_CAMERAS,
 		"camera_labels": CAMERA_LABELS, "in_vr": in_vr, "xr_ready": _xr_ready(),
 		"colour": COLOUR_LABELS[settings.colour],
@@ -1156,6 +1183,18 @@ func _build_world(track: Dictionary) -> void:
 	world = Node3D.new()
 	world.name = "World"
 	add_child(world)
+	if str(track.get("outdoor", "")) != "":
+		outdoor = OutdoorTrack.open(str(track.outdoor))
+		if outdoor != null:
+			_build_outdoor_world(track)
+			return
+		_toast("Couldn't load %s" % track.name)
+	outdoor = null
+	club_board = null
+	race_lights = null
+	gantry_lights = null
+	_set_outdoor_look(false)
+	rostrum_deck = ROSTRUM_HEIGHT
 
 	track_length = track.trackLength
 	track_width = track.trackWidth
@@ -1223,7 +1262,7 @@ func _build_world(track: Dictionary) -> void:
 	bake.bake([builder.hall, board], hb)
 
 	var f: float = placement.facing
-	rostrum_eye = Vector3(placement.x + cos(f) * 0.45, ROSTRUM_HEIGHT + 1.7, placement.y + sin(f) * 0.45)
+	rostrum_eye = Vector3(placement.x + cos(f) * 0.45, rostrum_deck + 1.7, placement.y + sin(f) * 0.45)
 
 	laps = 0
 	last_lap = null
@@ -1254,6 +1293,131 @@ func _apply_ground_occlusion(ground: Array[MeshInstance3D], tex: Texture2D, b: D
 		mat.uv2_world_triplanar = true
 		mat.uv2_scale = Vector3(1.0 / size_x, 1.0, 1.0 / size_z)
 		mat.uv2_offset = Vector3(-b.minX / size_x, 0.0, -b.minZ / size_z)
+
+
+## Ground height under x, y: an outdoor track's terrain, else the hall floor.
+func _ground_height(x: float, y: float) -> float:
+	return outdoor.terrain.height_at(x, y) if outdoor != null else 0.0
+
+
+## An outdoor track (see OutdoorTrack): its scenery, the ground the cars drive
+## on, its fences as colliders, and the field and racing line it ships with.
+func _build_outdoor_world(track: Dictionary) -> void:
+	track_length = track.trackLength
+	track_width = track.trackWidth
+	rostrum_side = "bottom"
+	built = outdoor.built()
+	colliders = TrackColliders.new(built.segments, built.circles, PackedFloat64Array())
+	colliders.terrain = outdoor.terrain
+	field = outdoor.lane_field()
+	carpet_material = null
+	_wear_image = null
+	# The racing line (for the computer drivers and the line on the track).
+	field_thread = Thread.new()
+	field_thread.start(_build_outdoor_line.bind(built))
+
+	world.add_child(outdoor.scene())
+	_set_outdoor_look(true)
+	sun.transform = Transform3D.IDENTITY
+	sun.position = Vector3(track_length / 2, 30, track_width / 2)
+	# Afternoon sun from the south-west, as in the renders.
+	sun.rotation = Vector3(deg_to_rad(-38), deg_to_rad(215 - 90), 0)
+	sun.directional_shadow_max_distance = 90.0
+
+	car_visual = CarVisual.new()
+	world.add_child(car_visual)
+
+	placement = outdoor.rostrum()
+	rostrum_deck = float(placement.deck)
+	var f: float = placement.facing
+	# Right up to the front opening (its inside face is 0.85 m ahead of the
+	# placement): further back, the hut's end wall and roof fill the edges.
+	rostrum_eye = Vector3(placement.x + cos(f) * 0.75, rostrum_deck + 1.7, placement.y + sin(f) * 0.75)
+
+	# The club's own scoreboard (on race control) instead of the hall's board,
+	# and the race lights box across the track from the rostrum.
+	board = null
+	club_board = null
+	race_lights = null
+	gantry_lights = null
+	progress_log = {}
+	var sb = outdoor.meta.get("scoreboard")
+	if sb is Dictionary:
+		club_board = TibshelfBoard.new()
+		world.add_child(club_board)
+		club_board.build(Vector2(float(sb.size[0]), float(sb.size[1])))
+		var sf := float(sb.facing)
+		club_board.position = Vector3(float(sb.pos[0]), _ground_height(float(sb.pos[0]), float(sb.pos[1])) + float(sb.height), float(sb.pos[1]))
+		club_board.rotation.y = atan2(cos(sf), sin(sf))
+		club_board.translate_object_local(Vector3(0, 0, 0.005))
+	var lt = outdoor.meta.get("lights")
+	if lt is Dictionary:
+		race_lights = RaceLights.new()
+		world.add_child(race_lights)
+		race_lights.build()
+		var lf := float(lt.facing)
+		race_lights.position = Vector3(float(lt.pos[0]), _ground_height(float(lt.pos[0]), float(lt.pos[1])), float(lt.pos[1]))
+		race_lights.rotation.y = atan2(cos(lf), sin(lf))
+	# the start gantry's lights work the same way
+	var gl = outdoor.meta.get("gantry_lights")
+	if gl is Dictionary:
+		gantry_lights = RaceLights.new()
+		world.add_child(gantry_lights)
+		gantry_lights.build_panel(Vector2(float(gl.size[0]), float(gl.size[1])))
+		var gf := float(gl.facing)
+		gantry_lights.position = Vector3(float(gl.pos[0]), float(gl.height), float(gl.pos[1]))
+		gantry_lights.rotation.y = atan2(cos(gf), sin(gf))
+
+	laps = 0
+	last_lap = null
+	best_lap = null
+	_reset_car()
+	_toast(track.name)
+
+
+func _build_outdoor_line(b) -> void:
+	var line := Ai.RacingLine.new()
+	var t0 := Time.get_ticks_msec()
+	line.build(field, b)
+	if line.ok:
+		line.set_terrain(outdoor.terrain)
+	print("Racing line: %s, %d points in %d ms" % ["ok" if line.ok else "none", line.points.size(), Time.get_ticks_msec() - t0])
+	ai_line = line
+	ai_line_built = b
+
+
+## Outdoors: open sky and stronger, cooler fill; back to the hall's otherwise.
+func _set_outdoor_look(on: bool) -> void:
+	if _hall_sky == null:
+		_hall_sky = env.sky
+	if on:
+		if _outdoor_sky == null:
+			_outdoor_sky = Sky.new()
+			var m := ProceduralSkyMaterial.new()
+			# A bright day under thin high cloud: a paler, hazier blue, so the
+			# fill it gives is brighter and less blue and shade stays readable.
+			m.sky_top_color = Color(0.42, 0.58, 0.80)
+			m.sky_horizon_color = Color(0.78, 0.83, 0.88)
+			m.ground_horizon_color = Color(0.45, 0.50, 0.42)
+			m.ground_bottom_color = Color(0.20, 0.24, 0.16)
+			m.sun_angle_max = 20.0
+			_outdoor_sky.sky_material = m
+		env.sky = _outdoor_sky
+		env.background_mode = Environment.BG_SKY
+		env.ambient_light_energy = 1.3
+		env.ssao_radius = 1.0
+		sun.light_energy = 1.45
+		sun.light_color = Color8(0xff, 0xf3, 0xe0)
+		sun.shadow_opacity = 0.7   # haze scatters light into the shade
+
+	else:
+		env.sky = _hall_sky
+		env.background_mode = Environment.BG_COLOR
+		env.ambient_light_energy = 0.8
+		env.ssao_radius = 0.6
+		sun.light_energy = 1.1
+		sun.light_color = Color8(0xff, 0xf6, 0xea)
+		sun.shadow_opacity = 1.0
 
 
 ## On the field thread: the marshal's distance field, then (with a start
@@ -1288,6 +1452,10 @@ static func _rect_vec(r: Rect2) -> Vector4:
 
 func _reset_car() -> void:
 	car = CarPhysics.create_state(built.start_x, built.start_y, built.start_heading)
+	# Outdoors, practice starts in the pit lane (races from the grid).
+	if outdoor != null and session_mode != "race" and outdoor.meta.get("pit_start") is Dictionary:
+		var ps: Dictionary = outdoor.meta.pit_start
+		car = CarPhysics.create_state(float(ps.pos[0]), float(ps.pos[1]), float(ps.heading))
 	prev_x = car.x
 	prev_y = car.y
 	prev_heading = car.heading
@@ -1418,11 +1586,17 @@ func _process(delta: float) -> void:
 	_update_racing_line()
 
 	_update_camera(dt)
+	_boost_far_cars()
 	if audio != null:
 		var top_speed := float(CarPhysics.SPEED_CLASSES[speed_class].maxSpeed) * derived.maxSpeedFactor
-		audio.update(car, Vector3(view_x, 0.06, view_y), top_speed, float(setup.fdr), input[1], dt)
+		audio.update(car, Vector3(view_x, car.z, view_y), top_speed, float(setup.fdr), input[1], dt)
 	if board != null:
 		board.update_board(laps, last_lap, best_lap, null if lap_start == null else sim_time - lap_start, absf(car.forwardSpeed) * 3.6)
+	if club_board != null or race_lights != null or gantry_lights != null:
+		club_board_timer -= dt
+		if club_board_timer <= 0.0:
+			club_board_timer = 0.2
+			_update_club_board()
 	if place_panel > 0:
 		place_panel -= 1
 		_place_vr_panel()
@@ -1690,7 +1864,9 @@ static func _shortest_angle(from: float, to: float) -> float:
 func _update_camera(dt: float) -> void:
 	var fx := cos(view_heading)
 	var fz := sin(view_heading)
-	var car_pos := Vector3(view_x, 0, view_y)
+	# The ground under the car (outdoor tracks have hills and banking).
+	var gy := _ground_height(view_x, view_y)
+	var car_pos := Vector3(view_x, gy, view_y)
 
 	if in_vr:
 		# The headset drives the camera; we move the origin (the player's feet).
@@ -1705,7 +1881,7 @@ func _update_camera(dt: float) -> void:
 			var yaw_rate := 4.0 if chase else 30.0
 			rig_yaw += _shortest_angle(rig_yaw, target_yaw) * _smooth(yaw_rate, dt)
 			origin.world_scale = rig_scale
-			origin.position = Vector3(view_x - fx * back, 0, view_y - fz * back)
+			origin.position = Vector3(view_x - fx * back, gy, view_y - fz * back)
 			origin.rotation = Vector3(0, rig_yaw, 0)
 			vr_hud.visible = true
 			vr_hud.position = Vector3(0, 0.95, -0.75) * rig_scale
@@ -1719,7 +1895,7 @@ func _update_camera(dt: float) -> void:
 			var eye_lift := clampf(real_eye, EYE_MIN, EYE_MAX) - real_eye if real_eye > 0.2 else 0.0
 			# Stand at the front of the deck, just behind the rail, like a driver.
 			var f: float = placement.facing
-			origin.position = Vector3(placement.x + cos(f) * 0.45, ROSTRUM_HEIGHT + eye_lift, placement.y + sin(f) * 0.45)
+			origin.position = Vector3(placement.x + cos(f) * 0.45, rostrum_deck + eye_lift, placement.y + sin(f) * 0.45)
 			origin.rotation = Vector3(0, -f - PI / 2, 0)
 			vr_hud.visible = false
 		return
@@ -1733,12 +1909,13 @@ func _update_camera(dt: float) -> void:
 			cam_look = cam_look.lerp(car_pos, _smooth(9.0, dt))
 			desk_cam.position = rostrum_eye
 			_look(desk_cam, cam_look, Vector3.UP)
-			# Gentle zoom, like a driver's eyes following the car.
+			# Gentle zoom, like a driver's eyes following the car: on to 20°
+			# (about 15 m out) so the far side of an outdoor track isn't tiny.
 			var distance := desk_cam.position.distance_to(cam_look)
-			desk_cam.fov = clampf(rad_to_deg(2.0 * atan(2.6 / distance)), 28.0, 62.0)
+			desk_cam.fov = clampf(rad_to_deg(2.0 * atan(2.6 / distance)), 20.0, 62.0)
 		"chase":
-			var pos := Vector3(view_x - fx * 0.85, 0.42, view_y - fz * 0.85)
-			var look := Vector3(view_x + fx * 0.6, 0.05, view_y + fz * 0.6)
+			var pos := Vector3(view_x - fx * 0.85, gy + 0.42, view_y - fz * 0.85)
+			var look := Vector3(view_x + fx * 0.6, gy + 0.05, view_y + fz * 0.6)
 			if not cam_initialised:
 				cam_position = pos
 				cam_look = look
@@ -1749,8 +1926,8 @@ func _update_camera(dt: float) -> void:
 			_look(desk_cam, cam_look, Vector3.UP)
 			desk_cam.fov = 65.0
 		"onboard":
-			desk_cam.position = Vector3(view_x + fx * 0.22, 0.075, view_y + fz * 0.22)
-			_look(desk_cam, Vector3(view_x + fx * 2, 0.04, view_y + fz * 2), Vector3.UP)
+			desk_cam.position = Vector3(view_x + fx * 0.22, gy + 0.075, view_y + fz * 0.22)
+			_look(desk_cam, Vector3(view_x + fx * 2, _ground_height(view_x + fx * 2, view_y + fz * 2) + 0.04, view_y + fz * 2), Vector3.UP)
 			desk_cam.fov = 80.0
 		_:
 			var size := get_viewport().get_visible_rect().size
@@ -1929,7 +2106,7 @@ func _update_racing_line() -> void:
 		world.add_child(line_view)
 		line_view_for = ""
 	if key != line_view_for:
-		line_view.build(ai_line, top, drive, settings.line_style)
+		line_view.build(ai_line, top, drive, settings.line_style, colliders.terrain)
 		line_view_for = key
 	line_view.visible = true
 
@@ -1972,6 +2149,8 @@ func _start_session(cfg: Dictionary, with_countdown := true) -> void:
 	lap_times = []
 	lap_counted = []
 	end_time = INF
+	heat_no += 1
+	progress_log = {}
 	session_state = "countdown" if with_countdown else "running"
 	countdown = 3.0
 	if not with_countdown:
@@ -2126,6 +2305,9 @@ static func _room_track(t: Dictionary) -> Dictionary:
 ## cfg: the single player page's {track, speed_class, ...} (picked to host on).
 func _host_room(cfg: Dictionary) -> void:
 	if online_busy or online != null:
+		return
+	if str(cfg.track.get("outdoor", "")) != "":
+		_toast("Outdoor tracks can't be raced online yet")
 		return
 	online_busy = true
 	menu.back() # from the track list to the multiplayer page
@@ -2551,6 +2733,68 @@ func _progress(c, car_laps: int, started: bool, around := -1) -> float:
 	return car_laps + frac
 
 
+## The club scoreboard and the race lights (outdoor tracks): cars in order
+## (you are car 1, the computer's cars 2 on), the leader's laps, the gaps of
+## 2nd and 3rd to the car ahead, the heat and the race clock.
+func _update_club_board() -> void:
+	var racing := session_state in ["running", "final"] and session_mode != "none"
+	if race_lights != null:
+		race_lights.set_green(racing and not menu_open)
+	if gantry_lights != null:
+		gantry_lights.set_green(racing and not menu_open)
+	if club_board == null or session_state == "done":
+		return # (after a race the board holds its last state)
+	var cars := [{"num": 1, "laps": laps, "progress": float(laps), "fin": INF}]
+	if not ai_cars.is_empty() and ai_line != null:
+		cars[0].progress = _progress(car, laps, lap_start != null)
+		for i in ai_cars.size():
+			var d = ai_cars[i]
+			var prog: float = _progress(d.car, d.laps, d.lap_start != null, d.index)
+			cars.append({"num": i + 2, "laps": d.laps, "progress": prog, "fin": d.finish_time if d.finished else INF})
+	if session_state == "countdown":
+		for c in cars:
+			c.progress = 0.0
+	cars.sort_custom(func(a, b) -> bool:
+		if a.fin != b.fin:
+			return a.fin < b.fin
+		return a.progress > b.progress)
+	# Gaps: how long ago the car ahead was where this one is now.
+	for c in cars:
+		var log_: Array = progress_log.get(c.num, [])
+		if log_.is_empty() or c.progress > log_[-1][0]:
+			log_.append([c.progress, sim_time])
+		while log_.size() > 600:
+			log_.pop_front()
+		progress_log[c.num] = log_
+	var gaps := []
+	for k in [1, 2]:
+		if k >= cars.size() or session_state == "countdown":
+			gaps.append(null)
+			continue
+		var ahead: Array = progress_log.get(cars[k - 1].num, [])
+		var g = null
+		var known := false # was the car ahead seen reaching this point?
+		for j in ahead.size():
+			if ahead[j][0] >= cars[k].progress:
+				known = j > 0
+				g = sim_time - float(ahead[j][1])
+				break
+		gaps.append(g if known else null)
+	var order := []
+	for c in cars:
+		order.append(c.num)
+	var leader_laps: int = cars[0].laps
+	var time := -1.0
+	if session_state == "countdown":
+		time = session.get("minutes", 0) * 60.0 if session_mode == "timed" else 0.0
+	elif racing:
+		if session_mode == "timed" and is_finite(end_time):
+			time = maxf(0.0, end_time - sim_time)
+		else:
+			time = sim_time - go_time
+	club_board.show_board(order, leader_laps, gaps, heat_no, time)
+
+
 func _race_position() -> int:
 	if ai_cars.is_empty():
 		return 1
@@ -2589,7 +2833,7 @@ func _draw_ghost_and_ai(alpha: float) -> void:
 		var pose = ghost.pose_at(sim_time - lap_start) if lap_start != null and session_state != "countdown" else null
 		ghost.visual.visible = pose != null
 		if pose != null:
-			ghost.visual.position = Vector3(pose.x, 0, pose.y)
+			ghost.visual.position = Vector3(pose.x, _ground_height(pose.x, pose.y), pose.y)
 			ghost.visual.rotation = Vector3(0, -pose.heading, 0)
 			ghost.visual.pose_wheels(pose.steer, 0.0)
 	for d in ai_cars:
@@ -2601,6 +2845,39 @@ func _draw_ghost_and_ai(alpha: float) -> void:
 		d.visual.position = origin if jumped else (d.prev_o as Vector3).lerp(origin, alpha)
 		d.visual.quaternion = quat if jumped else (d.prev_q as Quaternion).slerp(quat, alpha)
 		d.visual.pose_wheels(c.steer, c.wheelSpin, c.travel)
+
+
+## Far cars are hard to see from the rostrum (the far side of an outdoor
+## track is ~45 m away, where a car is under half a degree long), and a VR
+## headset can't zoom. So, seen from the rostrum, each car is drawn a little
+## bigger the further it is from the driver's eyes: nothing up to
+## CAR_BOOST_NEAR, easing up to CAR_BOOST at CAR_BOOST_FAR. Drawing only;
+## the physics and collisions keep the real size. (Each car's origin is
+## where its wheels meet the ground, so it stays on the ground.)
+const CAR_BOOST := 0.25
+const CAR_BOOST_NEAR := 12.0
+const CAR_BOOST_FAR := 45.0
+
+func _boost_far_cars() -> void:
+	var on_rostrum := (in_vr and camera_mode != "chase" and camera_mode != "onboard") or \
+		(not in_vr and camera_mode == "rostrum")
+	var eye := Vector3.ZERO
+	if on_rostrum:
+		eye = xr_cam.global_position if in_vr else desk_cam.global_position
+	var visuals: Array = [car_visual]
+	if ghost.visual != null and is_instance_valid(ghost.visual):
+		visuals.append(ghost.visual)
+	for d in ai_cars:
+		visuals.append(d.visual)
+	for r in remotes.values():
+		visuals.append(r.visual)
+	for v in visuals:
+		if v == null or not is_instance_valid(v):
+			continue
+		var s := 1.0
+		if on_rostrum:
+			s += CAR_BOOST * smoothstep(CAR_BOOST_NEAR, CAR_BOOST_FAR, eye.distance_to(v.global_position))
+		v.scale = Vector3.ONE * s
 
 
 # --- Lap records (leaderboards on website tracks) ---------------------------------------

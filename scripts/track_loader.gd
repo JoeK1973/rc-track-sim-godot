@@ -7,6 +7,19 @@
 ## Returns an Array of normalised track Dictionaries.
 extends RefCounted
 
+const OutdoorTrack = preload("res://scripts/outdoor_track.gd")
+## Outdoor tracks that come with the sim (their track.json files).
+const BUILT_IN_OUTDOOR := ["res://tracks/tibshelf/track.json"]
+
+
+## The built-in outdoor tracks, as track entries (missing ones left out).
+static func outdoor_tracks() -> Array:
+	var out: Array = []
+	for path in BUILT_IN_OUTDOOR:
+		if FileAccess.file_exists(path):
+			out.append_array(load_file(path))
+	return out
+
 
 static func load_file(path: String) -> Array:
 	var text := FileAccess.get_file_as_string(path)
@@ -17,6 +30,9 @@ static func load_file(path: String) -> Array:
 	if data == null:
 		push_warning("Not valid JSON: %s" % path)
 		return []
+	# An outdoor track (built in Blender, see OutdoorTrack): its track.json.
+	if data is Dictionary and data.get("outdoor") is Dictionary:
+		return [OutdoorTrack.entry(path, data)]
 	return from_data(data)
 
 

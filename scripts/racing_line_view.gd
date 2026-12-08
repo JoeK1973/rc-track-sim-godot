@@ -104,7 +104,8 @@ static func phases(line, top_speed: float, drive: float) -> PackedByteArray:
 
 
 ## Builds the ribbon for line in style ("multi" or a STYLE_COLOURS name).
-func build(line, top_speed: float, drive: float, style: String) -> void:
+## Outdoors, `terrain` (OutdoorTrack.Terrain) lifts it onto the ground.
+func build(line, top_speed: float, drive: float, style: String, terrain = null) -> void:
 	var pts: PackedVector2Array = line.points
 	var n := pts.size()
 	if n < 3:
@@ -120,8 +121,13 @@ func build(line, top_speed: float, drive: float, style: String) -> void:
 		var p := pts[k]
 		var d := (pts[(k + 1) % n] - pts[(k - 1 + n) % n]).normalized()
 		var side := Vector2(-d.y, d.x) * (WIDTH / 2.0)
-		verts.append(Vector3(p.x + side.x, HEIGHT, p.y + side.y))
-		verts.append(Vector3(p.x - side.x, HEIGHT, p.y - side.y))
+		var y0 := HEIGHT
+		var y1 := HEIGHT
+		if terrain != null:
+			y0 = terrain.height_at(p.x + side.x, p.y + side.y) + 0.02
+			y1 = terrain.height_at(p.x - side.x, p.y - side.y) + 0.02
+		verts.append(Vector3(p.x + side.x, y0, p.y + side.y))
+		verts.append(Vector3(p.x - side.x, y1, p.y - side.y))
 		var c: Color = PHASE_COLOURS[phase[k]] if style == "multi" else plain
 		cols.append(c)
 		cols.append(c)

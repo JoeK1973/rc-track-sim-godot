@@ -25,6 +25,9 @@ var _static_circles := PackedFloat64Array()
 var _dynamic := PackedInt32Array()
 ## Corner markers the cars drive over: x, y pairs (CarPhysics.ground_at).
 var bumps := PackedFloat64Array()
+## Outdoor tracks: the ground's height, slope and surface (an
+## OutdoorTrack.Terrain), or null for a flat hall floor.
+var terrain = null
 
 
 func _init(segs: PackedFloat64Array, circs: PackedFloat64Array, marker_bumps := PackedFloat64Array()) -> void:

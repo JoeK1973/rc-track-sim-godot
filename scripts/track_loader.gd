@@ -9,7 +9,7 @@ extends RefCounted
 
 const OutdoorTrack = preload("res://scripts/outdoor_track.gd")
 ## Outdoor tracks that come with the sim (their track.json files).
-const BUILT_IN_OUTDOOR := ["res://tracks/tibshelf/track.json"]
+const BUILT_IN_OUTDOOR := ["res://tracks/tibshelf/track.json", "res://tracks/ashby/track.json", "res://tracks/cmcc/track.json"]
 
 
 ## The built-in outdoor tracks, as track entries (missing ones left out).

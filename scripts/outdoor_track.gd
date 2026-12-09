@@ -50,6 +50,8 @@ class Terrain:
 	var ny := 0
 	var height := PackedFloat32Array()
 	var surface := PackedByteArray()
+	## Ridges added on kerbs; off where height.bin already has the kerbs' shape.
+	var kerb_bumps := true
 	const KERB_DIRS := [Vector2(1.0, 0.0), Vector2(0.5, 0.8660254), Vector2(-0.5, 0.8660254)]
 
 	## Height (m) at x, y, bilinear between grid points; 0 off the grid.
@@ -94,7 +96,7 @@ class Terrain:
 		var m10 := 1.0 if surface[k + 1] == KERB else 0.0
 		var m01 := 1.0 if surface[k + nx] == KERB else 0.0
 		var m11 := 1.0 if surface[k + nx + 1] == KERB else 0.0
-		if m00 + m10 + m01 + m11 > 0.0:
+		if kerb_bumps and m00 + m10 + m01 + m11 > 0.0:
 			var m := (m00 * (1.0 - tx) + m10 * tx) * (1.0 - ty) + (m01 * (1.0 - tx) + m11 * tx) * ty
 			var mx := ((m10 - m00) * (1.0 - ty) + (m11 - m01) * ty) / cell
 			var my := ((m01 - m00) * (1.0 - tx) + (m11 - m10) * tx) / cell
@@ -166,6 +168,7 @@ func _load(path: String) -> bool:
 	terrain.cell = float(o.grid)
 	terrain.nx = int(o.nx)
 	terrain.ny = int(o.ny)
+	terrain.kerb_bumps = bool(o.get("kerb_bumps", true))
 	var count := terrain.nx * terrain.ny
 	terrain.height = FileAccess.get_file_as_bytes(dir.path_join("height.bin")).to_float32_array()
 	terrain.surface = FileAccess.get_file_as_bytes(dir.path_join("surface.bin"))

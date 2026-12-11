@@ -135,6 +135,11 @@ func _ready() -> void:
 		var wheel := Node3D.new()
 		if place[1] < 0:
 			wheel.scale = Vector3(1, 1, -1) # outer face points away from the car
+		# The model's own tyres touch the floor, so its pivot height is their
+		# radius: draw the wheel that size to fill the arch (looks only; the
+		# physics keep WHEEL_RADIUS).
+		if wheel_points.has(point_names[i]):
+			wheel.scale *= clampf(pivot.position.y / CarPhysics.WHEEL_RADIUS, 0.8, 1.3)
 		if wheel_model != null:
 			var w := wheel_model.duplicate() as Node3D
 			w.position = Vector3.ZERO

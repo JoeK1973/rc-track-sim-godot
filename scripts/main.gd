@@ -30,6 +30,7 @@ const RacingLineView = preload("res://scripts/racing_line_view.gd")
 const CarpetWear = preload("res://scripts/carpet_wear.gd")
 const StartSpots = preload("res://scripts/start_spots.gd")
 const OutdoorTrack = preload("res://scripts/outdoor_track.gd")
+const TripleScreen = preload("res://scripts/triple_screen.gd")
 
 const PHYSICS_DT := 1.0 / 500.0
 const ROSTRUM_HEIGHT := HallBuilder.ROSTRUM_HEIGHT
@@ -46,6 +47,8 @@ var sun: DirectionalLight3D
 var env: Environment
 var probe: ReflectionProbe
 var desk_cam: Camera3D
+var triple: TripleScreen # three views across triple monitors (Options → Graphics)
+var _spanning := false # the window is borderless across separate monitors
 var origin: XROrigin3D
 var xr_cam: XRCamera3D
 var left_ctrl: XRController3D
@@ -91,6 +94,9 @@ var outdoor = null
 var outdoor_tracks: Array = [] # the built-in outdoor tracks, for the menus
 ## Height of the rostrum's deck (the hall's, or an outdoor track's).
 var rostrum_deck := ROSTRUM_HEIGHT
+## Extra eye height on an outdoor rostrum whose front board would otherwise
+## fill the view (track.json rostrum.eye_raise, metres).
+var rostrum_eye_raise := 0.0
 var _hall_sky: Sky
 var _outdoor_sky: Sky
 
@@ -164,11 +170,22 @@ const VR_SCALES := [1.0, 1.25, 1.5, 1.75]
 ## the car; 4× costs a little more GPU, 8× a lot more).
 const MSAA_LEVELS := [0, 2, 4, 8]
 const MSAA_MODES := {0: Viewport.MSAA_DISABLED, 2: Viewport.MSAA_2X, 4: Viewport.MSAA_4X, 8: Viewport.MSAA_8X}
-## Keys the game already uses: the racing line key can't be one of these.
-const RESERVED_KEYS := [KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_R, KEY_C,
-	KEY_SPACE, KEY_M, KEY_H, KEY_G, KEY_ESCAPE, KEY_TAB, KEY_F11, KEY_ENTER]
+## Keyboard actions (Options → Controls), in the order shown there. Each has
+## two keys (0 = none). Esc (pause / back) and F11 (fullscreen) are fixed.
+const KEY_ACTIONS := [["throttle", "Throttle"], ["brake", "Brake / reverse"], ["left", "Steer left"],
+	["right", "Steer right"], ["reset", "Reset car"], ["camera", "Change camera"], ["marshal", "Marshal"],
+	["line", "Racing line"], ["sound", "Mute sound"], ["help", "Show / hide help"], ["pause", "Pause"]]
+const DEFAULT_KEYS := {"throttle": [KEY_W, KEY_UP], "brake": [KEY_S, KEY_DOWN], "left": [KEY_A, KEY_LEFT],
+	"right": [KEY_D, KEY_RIGHT], "reset": [KEY_R, 0], "camera": [KEY_C, 0], "marshal": [KEY_SPACE, 0],
+	"line": [KEY_L, 0], "sound": [KEY_M, 0], "help": [KEY_H, 0], "pause": [KEY_TAB, 0]}
+const FIXED_KEYS := [KEY_ESCAPE, KEY_F11]
+## Triple monitor settings' ranges (Options → Graphics).
+const TRIPLE_LIMITS := {"triple_bezel": [0.0, 400.0], "triple_angle": [0.0, 90.0], "triple_fov": [0.0, 120.0]}
 var settings := {"colour": "linear", "vr_scale": 1.0, "msaa": 2, "vr_runtime": "", "vr_drive": false, "volume": 1.0, "fullscreen": false, "show_fps": false,
-	"line_on": false, "line_key": KEY_L, "line_style": "multi",
+	"line_on": false, "line_style": "multi", "keys": DEFAULT_KEYS.duplicate(true),
+	# Triple monitors: bezel gap in pixels (both bezels), side screens' angle and
+	# vertical field of view in degrees (0 = each camera's own).
+	"triple": false, "triple_bezel": 0.0, "triple_angle": 45.0, "triple_fov": 0.0, "triple_rostrum": "follow",
 	"single": {"source": "local", "mode": "open", "minutes": 5, "speed_class": "club", "ghost": true, "ai": 3, "skill": "medium", "race_laps": 5}}
 
 # Session -----------------------------------------------------------------------
@@ -231,6 +248,7 @@ func _ready() -> void:
 	_apply_msaa()
 	_start_xr()
 	bindings = ControllerConfig.load_bindings()
+	_migrate_controller_keys()
 	_build_menu()
 	get_tree().auto_accept_quit = false # _quit() leaves any online room first
 	client = FirebaseClient.new()
@@ -371,10 +389,22 @@ func _load_settings() -> void:
 			settings.vr_runtime = data.vr_runtime
 		if data.get("line_on") is bool:
 			settings.line_on = data.line_on
-		if data.get("line_key") is float and not RESERVED_KEYS.has(int(data.line_key)):
-			settings.line_key = int(data.line_key)
+		if data.get("keys") is Dictionary:
+			for k in DEFAULT_KEYS:
+				var v = data.keys.get(k)
+				if v is Array and v.size() == 2:
+					settings.keys[k] = [int(v[0]), int(v[1])]
+		elif data.get("line_key") is float and not FIXED_KEYS.has(int(data.line_key)):
+			settings.keys.line = [int(data.line_key), 0] # the old single racing line key
 		if RacingLineView.STYLES.has(data.get("line_style")):
 			settings.line_style = data.line_style
+		if data.get("triple") is bool:
+			settings.triple = data.triple
+		if data.get("triple_rostrum") in ["follow", "track"]:
+			settings.triple_rostrum = data.triple_rostrum
+		for k in TRIPLE_LIMITS:
+			if data.get(k) is float:
+				settings[k] = clampf(data[k], TRIPLE_LIMITS[k][0], TRIPLE_LIMITS[k][1])
 
 
 func _save_settings() -> void:
@@ -387,6 +417,24 @@ func _save_settings() -> void:
 func _apply_fullscreen() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
+	# Triple monitors as three separate displays: a borderless window over all
+	# of them (fullscreen would only cover one).
+	var span := _span_rect()
+	if span.has_area():
+		if DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_WINDOWED:
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, true)
+		DisplayServer.window_set_position(span.position)
+		DisplayServer.window_set_size(span.size)
+		_spanning = true
+		return
+	if _spanning:
+		_spanning = false
+		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, false)
+		var screen := DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen())
+		var win := Vector2i(1600, 900)
+		DisplayServer.window_set_size(win)
+		DisplayServer.window_set_position(screen.position + (screen.size - win) / 2)
 	var want := DisplayServer.WINDOW_MODE_FULLSCREEN if settings.fullscreen else DisplayServer.WINDOW_MODE_WINDOWED
 	if DisplayServer.window_get_mode() != want:
 		DisplayServer.window_set_mode(want)
@@ -420,6 +468,149 @@ func _toggle_fullscreen() -> void:
 		menu.refresh(_menu_state())
 
 
+## With triple screens on and fullscreen, the rectangle over three or more
+## separate monitors side by side; empty when one display already spans them
+## (Nvidia Surround / AMD Eyefinity: plain fullscreen covers it) or otherwise.
+func _span_rect() -> Rect2i:
+	if not (settings.triple and settings.fullscreen) or DisplayServer.get_screen_count() < 3:
+		return Rect2i()
+	var own := DisplayServer.screen_get_size(DisplayServer.window_get_current_screen())
+	if float(own.x) / maxf(1.0, own.y) >= 3.0:
+		return Rect2i()
+	var r := Rect2i(DisplayServer.screen_get_position(0), DisplayServer.screen_get_size(0))
+	for i in range(1, DisplayServer.get_screen_count()):
+		r = r.merge(Rect2i(DisplayServer.screen_get_position(i), DisplayServer.screen_get_size(i)))
+	return r if float(r.size.x) / maxf(1.0, r.size.y) >= 2.5 else Rect2i()
+
+
+## Triple screens: three views on the desktop (not in VR, and not the top
+## camera, which is a flat plan of the track across the whole window). Called
+## every frame after the desk camera has moved.
+func _update_triple() -> void:
+	if triple == null:
+		return
+	var want: bool = settings.triple and not in_vr and camera_mode != "top"
+	if want != triple.active:
+		triple.set_active(want)
+		_layout_hud()
+	if not want:
+		return
+	triple.bezel_px = float(settings.triple_bezel)
+	triple.angle_deg = float(settings.triple_angle)
+	if camera_mode == "rostrum" and settings.triple_rostrum == "track" and ai_line != null and ai_line_built == built and ai_line.ok:
+		# Whole track: one still view from the driver's spot, aimed and widened
+		# so the three screens hold the whole racing line (the eyes find the
+		# car). Until the line is traced (or on a track without one) the
+		# rostrum follows the car as usual.
+		var fit := _fit_whole_track()
+		desk_cam.position = rostrum_eye
+		desk_cam.rotation = Vector3(fit.pitch, fit.yaw, 0.0)
+		desk_cam.fov = fit.fov
+		triple.update_cameras(desk_cam, fit.fov)
+		return
+	# A set field of view is for the chase and onboard cameras; the rostrum
+	# keeps its zoom (following the car like a driver's eyes).
+	var fov := float(settings.triple_fov)
+	triple.update_cameras(desk_cam, fov if fov > 0.0 and (camera_mode == "chase" or camera_mode == "onboard") else desk_cam.fov)
+
+
+## The triple screens' whole-track rostrum view: {yaw, pitch, fov}, worked
+## out again when the track, its racing line, the screens or the window change.
+var _track_fit := {}
+var _track_fit_key := ""
+
+func _fit_whole_track() -> Dictionary:
+	var key := "%d %d %s %.1f %.1f %s" % [built.get_instance_id(), ai_line.get_instance_id(),
+		rostrum_eye, float(settings.triple_bezel), float(settings.triple_angle), get_viewport().get_visible_rect().size]
+	if key == _track_fit_key:
+		return _track_fit
+	_track_fit_key = key
+	# What has to be in view: the racing line.
+	var flat: Array[Vector2] = []
+	var pts: PackedVector2Array = ai_line.points
+	var step := maxi(1, pts.size() / 200)
+	for i in range(0, pts.size(), step):
+		flat.append(pts[i])
+	var points: Array[Vector3] = []
+	var yaws: Array[float] = []
+	var low := INF
+	var high := -INF
+	for p in flat:
+		var w := Vector3(p.x, _ground_height(p.x, p.y) + 0.05, p.y)
+		points.append(w)
+		var d := w - rostrum_eye
+		yaws.append(atan2(-d.x, -d.z))
+		var pitch := atan2(d.y, Vector2(d.x, d.z).length())
+		low = minf(low, pitch)
+		high = maxf(high, pitch)
+	# Aim across the middle of the smallest arc holding every point.
+	yaws.sort()
+	var gap_at := yaws.size() - 1
+	var gap := yaws[0] + TAU - yaws[yaws.size() - 1]
+	for i in range(yaws.size() - 1):
+		if yaws[i + 1] - yaws[i] > gap:
+			gap = yaws[i + 1] - yaws[i]
+			gap_at = i
+	var yaw: float = yaws[(gap_at + 1) % yaws.size()] + (TAU - gap) / 2.0
+	var mid := (low + high) / 2.0
+	# The narrowest field of view showing every point (a few aims up and down).
+	var best := {"yaw": yaw, "pitch": mid, "fov": 110.0, "seen": -1}
+	for tilt in [0.0, -0.05, 0.05, -0.1, 0.1, -0.15, 0.15]:
+		var pitch: float = mid + tilt
+		var lo := 20.0
+		var hi := 110.0
+		if _count_in_view(points, yaw, pitch, hi) < points.size():
+			var seen := _count_in_view(points, yaw, pitch, hi)
+			if best.fov >= 110.0 and seen > best.seen:
+				best = {"yaw": yaw, "pitch": pitch, "fov": hi, "seen": seen}
+			continue
+		for k in 8:
+			var m := (lo + hi) / 2.0
+			if _count_in_view(points, yaw, pitch, m) == points.size():
+				hi = m
+			else:
+				lo = m
+		if hi < best.fov or best.seen < points.size():
+			best = {"yaw": yaw, "pitch": pitch, "fov": hi, "seen": points.size()}
+	best.fov = minf(110.0, best.fov + 2.0) # a little room round the edges
+	_track_fit = best
+	return best
+
+
+func _count_in_view(points: Array[Vector3], yaw: float, pitch: float, fov: float) -> int:
+	desk_cam.position = rostrum_eye
+	desk_cam.rotation = Vector3(pitch, yaw, 0.0)
+	triple.update_cameras(desk_cam, fov)
+	var cams: Array = triple.cameras()
+	var n := 0
+	for p in points:
+		if cams[0].is_position_in_frustum(p) or cams[1].is_position_in_frustum(p) or cams[2].is_position_in_frustum(p):
+			n += 1
+	return n
+
+
+## The driving HUD on the centre screen while the triple views are shown.
+func _layout_hud() -> void:
+	if hud == null:
+		return
+	var off := triple.centre_screen().position.x if triple != null and triple.active else 0.0
+	hud.position.x = 16 + off
+	help_label.offset_left = 16 + off
+	help_label.offset_right = -off
+	fps_label.offset_left = -140 - off
+	fps_label.offset_right = -14 - off
+
+
+## Options → Graphics: the window's size as three screens.
+func _triple_text() -> String:
+	var size := get_viewport().get_visible_rect().size
+	var each := Vector2i(roundi(size.x / 3.0), roundi(size.y))
+	var text := "Window %d×%d: three %d×%d screens" % [roundi(size.x), roundi(size.y), each.x, each.y]
+	if float(size.x) / maxf(1.0, size.y) < 2.5:
+		text += " (go fullscreen across all three)"
+	return text
+
+
 func _apply_volume() -> void:
 	if audio != null:
 		audio.volume = float(settings.volume)
@@ -436,6 +627,8 @@ func _apply_colour() -> void:
 
 func _apply_msaa() -> void:
 	get_viewport().msaa_3d = MSAA_MODES[int(settings.msaa)]
+	if triple != null:
+		triple.set_msaa(MSAA_MODES[int(settings.msaa)])
 
 
 ## The VR runtime picked in Options, or "" for the system default (also when
@@ -477,6 +670,12 @@ func _relaunch_for_runtime() -> bool:
 	set_process_unhandled_input(false)
 	get_tree().quit()
 	return true
+
+
+## "System default (Virtual Desktop)".
+func _runtime_text_default() -> String:
+	var d := XrRuntimes.system_default()
+	return "System default" + (" (%s)" % XrRuntimes.label(d) if d != "" else "")
 
 
 func _runtime_text() -> String:
@@ -535,6 +734,9 @@ func _build_scene_graph() -> void:
 	desk_cam.fov = 55.0
 	add_child(desk_cam)
 	desk_cam.current = true
+	triple = TripleScreen.new()
+	add_child(triple)
+	get_viewport().size_changed.connect(_layout_hud)
 
 	origin = XROrigin3D.new()
 	add_child(origin)
@@ -612,7 +814,9 @@ func _build_scene_graph() -> void:
 
 
 func _update_help_text() -> void:
-	help_label.text = "Esc/Tab pause · W/↑ throttle · S/↓ brake · A D/← → steer · Space marshal · R reset · C camera · %s racing line · M sound · H hide help\n" % OS.get_keycode_string(int(settings.line_key)) \
+	help_label.text = "%s pause · %s throttle · %s brake · %s %s steer · %s marshal · %s reset · %s camera · %s racing line · %s sound · %s hide help\n" % [
+			_keys_text("pause", "Esc"), _keys_text("throttle"), _keys_text("brake"), _keys_text("left"), _keys_text("right"),
+			_keys_text("marshal"), _keys_text("reset"), _keys_text("camera"), _keys_text("line"), _keys_text("sound"), _keys_text("help")] \
 		+ "Gamepad: RT throttle, LT brake, left stick steer, B reset, Y camera, Start pause\n" \
 		+ "VR: right trigger throttle, left trigger brake, stick steer, A/X reset, B camera, left Y pause"
 
@@ -856,8 +1060,19 @@ func _menu_state() -> Dictionary:
 		"runtime_mismatch": _xr_ready() and _runtime_mismatch(),
 		"fullscreen": settings.fullscreen,
 		"show_fps": settings.show_fps,
+		"triple": settings.triple, "triple_bezel": float(settings.triple_bezel),
+		"triple_angle": float(settings.triple_angle), "triple_fov": float(settings.triple_fov),
+		"triple_rostrum": settings.triple_rostrum,
+		"triple_text": _triple_text(),
 		"line_on": settings.line_on,
-		"line_key": OS.get_keycode_string(int(settings.line_key)),
+		"keys": settings.keys, "key_actions": KEY_ACTIONS,
+		"colour_key": settings.colour, "colour_modes": COLOUR_MODES, "colour_labels": COLOUR_LABELS,
+		"vr_scale_value": float(settings.vr_scale), "vr_scales": VR_SCALES,
+		"msaa_value": int(settings.msaa), "msaa_levels": MSAA_LEVELS,
+		"volume_value": float(settings.volume),
+		"runtimes": XrRuntimes.available(), "runtime_wanted": _wanted_runtime(), "runtime_default": _runtime_text_default(),
+		"line_style_key": settings.line_style, "line_styles": RacingLineView.STYLES, "line_style_labels": RacingLineView.STYLE_LABELS,
+		"bindings": bindings,
 		"line_style": RacingLineView.STYLE_LABELS[settings.line_style],
 		"vr_size": _vr_size_text(),
 		"vr_drive": settings.vr_drive,
@@ -953,49 +1168,62 @@ func _on_menu_action(what: String, arg) -> void:
 			else:
 				_restart_in_vr()
 		"colour":
-			settings.colour = COLOUR_MODES[(COLOUR_MODES.find(settings.colour) + 1) % COLOUR_MODES.size()]
+			settings.colour = arg if COLOUR_MODES.has(arg) else COLOUR_MODES[(COLOUR_MODES.find(settings.colour) + 1) % COLOUR_MODES.size()]
 			_apply_colour()
 			_save_settings()
 			menu.refresh(_menu_state())
 		"fullscreen":
-			_toggle_fullscreen()
+			if arg == null or bool(arg) != settings.fullscreen:
+				_toggle_fullscreen()
 		"show_fps":
-			settings.show_fps = not settings.show_fps
+			settings.show_fps = bool(arg) if arg != null else not settings.show_fps
 			_save_settings()
 			menu.refresh(_menu_state())
+		"triple":
+			settings.triple = bool(arg) if arg != null else not settings.triple
+			_apply_fullscreen()
+			_update_triple()
+			_save_settings()
+			menu.refresh(_menu_state())
+		"triple_rostrum":
+			settings.triple_rostrum = "track" if arg == "track" else "follow"
+			cam_initialised = false
+			_save_settings()
+		"triple_bezel", "triple_angle", "triple_fov":
+			settings[what] = clampf(float(arg), TRIPLE_LIMITS[what][0], TRIPLE_LIMITS[what][1])
+			_update_triple()
+			_save_settings()
 		"line_toggle":
-			_toggle_racing_line(false)
+			if arg == null or bool(arg) != settings.line_on:
+				_toggle_racing_line(false)
 			menu.refresh(_menu_state())
 		"line_style":
 			var li := RacingLineView.STYLES.find(settings.line_style)
-			settings.line_style = RacingLineView.STYLES[(li + 1) % RacingLineView.STYLES.size()]
+			settings.line_style = arg if RacingLineView.STYLES.has(arg) else RacingLineView.STYLES[(li + 1) % RacingLineView.STYLES.size()]
 			_save_settings()
 			menu.refresh(_menu_state())
-		"line_key":
-			var key := int(arg)
-			if key < 0:
-				pass # cancelled
-			elif RESERVED_KEYS.has(key):
-				_toast("%s is already used" % OS.get_keycode_string(key))
-			else:
-				settings.line_key = key
-				_save_settings()
-				_update_help_text()
+		"bind_key":
+			_bind_key(str(arg[0]), int(arg[1]), int(arg[2]))
+			menu.refresh(_menu_state())
+		"keys_default":
+			settings.keys = DEFAULT_KEYS.duplicate(true)
+			_save_settings()
+			_update_help_text()
 			menu.refresh(_menu_state())
 		"volume":
 			var vi := VOLUMES.find(float(settings.volume))
-			settings.volume = VOLUMES[(vi + 1) % VOLUMES.size()]
+			settings.volume = clampf(float(arg), 0.0, 1.0) if arg != null else VOLUMES[(vi + 1) % VOLUMES.size()]
 			_apply_volume()
 			_save_settings()
 			menu.refresh(_menu_state())
 		"vr_scale":
 			var i := VR_SCALES.find(float(settings.vr_scale))
-			settings.vr_scale = VR_SCALES[(i + 1) % VR_SCALES.size()]
+			settings.vr_scale = float(arg) if arg != null else VR_SCALES[(i + 1) % VR_SCALES.size()]
 			_apply_vr_scale()
 			_save_settings()
 			menu.refresh(_menu_state())
 		"msaa":
-			settings.msaa = MSAA_LEVELS[(MSAA_LEVELS.find(int(settings.msaa)) + 1) % MSAA_LEVELS.size()]
+			settings.msaa = int(arg) if arg != null and MSAA_LEVELS.has(int(arg)) else MSAA_LEVELS[(MSAA_LEVELS.find(int(settings.msaa)) + 1) % MSAA_LEVELS.size()]
 			_apply_msaa()
 			_save_settings()
 			menu.refresh(_menu_state())
@@ -1008,7 +1236,7 @@ func _on_menu_action(what: String, arg) -> void:
 			for k in paths.size():
 				if paths[k] != "" and XrRuntimes.same(paths[k], _wanted_runtime()):
 					cur = k
-			settings.vr_runtime = paths[(cur + 1) % paths.size()]
+			settings.vr_runtime = str(arg) if arg != null else paths[(cur + 1) % paths.size()]
 			_save_settings()
 			if in_vr and _runtime_mismatch():
 				_toast("Restarting on " + _runtime_text())
@@ -1195,6 +1423,7 @@ func _build_world(track: Dictionary) -> void:
 	gantry_lights = null
 	_set_outdoor_look(false)
 	rostrum_deck = ROSTRUM_HEIGHT
+	rostrum_eye_raise = 0.0
 
 	track_length = track.trackLength
 	track_width = track.trackWidth
@@ -1329,10 +1558,11 @@ func _build_outdoor_world(track: Dictionary) -> void:
 
 	placement = outdoor.rostrum()
 	rostrum_deck = float(placement.deck)
+	rostrum_eye_raise = float(placement.get("eye_raise", 0.0))
 	var f: float = placement.facing
 	# Right up to the front opening (its inside face is 0.85 m ahead of the
 	# placement): further back, the hut's end wall and roof fill the edges.
-	rostrum_eye = Vector3(placement.x + cos(f) * 0.75, rostrum_deck + 1.7, placement.y + sin(f) * 0.75)
+	rostrum_eye = Vector3(placement.x + cos(f) * 0.75, rostrum_deck + rostrum_eye_raise + 1.7, placement.y + sin(f) * 0.75)
 
 	# The club's own scoreboard (on race control) instead of the hall's board,
 	# and the race lights box across the track from the rostrum.
@@ -1345,7 +1575,7 @@ func _build_outdoor_world(track: Dictionary) -> void:
 	if sb is Dictionary:
 		club_board = TibshelfBoard.new()
 		world.add_child(club_board)
-		club_board.build(Vector2(float(sb.size[0]), float(sb.size[1])))
+		club_board.build(Vector2(float(sb.size[0]), float(sb.size[1])), sb.get("club_lines", []))
 		var sf := float(sb.facing)
 		club_board.position = Vector3(float(sb.pos[0]), _ground_height(float(sb.pos[0]), float(sb.pos[1])) + float(sb.height), float(sb.pos[1]))
 		club_board.rotation.y = atan2(cos(sf), sin(sf))
@@ -1586,6 +1816,7 @@ func _process(delta: float) -> void:
 	_update_racing_line()
 
 	_update_camera(dt)
+	_update_triple()
 	_boost_far_cars()
 	if audio != null:
 		var top_speed := float(CarPhysics.SPEED_CLASSES[speed_class].maxSpeed) * derived.maxSpeedFactor
@@ -1655,31 +1886,35 @@ func _unhandled_input(event: InputEvent) -> void:
 	if designer_open:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.physical_keycode == int(settings.line_key):
-			if session_mode != "none" and not menu_open:
-				_toggle_racing_line(true)
+		if event.physical_keycode == KEY_ESCAPE:
+			_menu_key()
 			return
-		match event.physical_keycode:
-			KEY_R:
-				if session_mode != "none" and not menu_open:
+		var driving: bool = session_mode != "none" and not menu_open
+		match _key_action(event.physical_keycode):
+			"line":
+				if driving:
+					_toggle_racing_line(true)
+			"reset":
+				if driving:
 					_reset_pressed()
-			KEY_C:
-				if session_mode != "none" and not menu_open:
+			"camera":
+				if driving:
 					_cycle_camera()
-			KEY_SPACE:
-				if session_mode != "none" and not menu_open:
+			"marshal":
+				if driving:
 					_marshal()
-			KEY_G:
-				env.sdfgi_enabled = not env.sdfgi_enabled
-				_toast("SDFGI " + ("on" if env.sdfgi_enabled else "off"))
-			KEY_M:
+			"":
+				if event.physical_keycode == KEY_G: # development aid
+					env.sdfgi_enabled = not env.sdfgi_enabled
+					_toast("SDFGI " + ("on" if env.sdfgi_enabled else "off"))
+			"sound":
 				settings.volume = 0.0 if float(settings.volume) > 0.0 else 1.0
 				_apply_volume()
 				_save_settings()
 				_toast("Sound " + ("off" if float(settings.volume) <= 0.0 else "on"))
-			KEY_H:
+			"help":
 				help_shown = not help_shown
-			KEY_ESCAPE, KEY_TAB:
+			"pause":
 				_menu_key()
 
 
@@ -1733,6 +1968,81 @@ func _key(k: Key) -> bool:
 	return Input.is_physical_key_pressed(k)
 
 
+## Is either key of a keyboard action (Options → Controls) held?
+func _action_down(action_name: String) -> bool:
+	for k in settings.keys[action_name]:
+		if int(k) != 0 and Input.is_physical_key_pressed(int(k)):
+			return true
+	return false
+
+
+## The keyboard action a key is bound to, or "".
+func _key_action(keycode: int) -> String:
+	for a in settings.keys:
+		if settings.keys[a].has(keycode):
+			return a
+	return ""
+
+
+## "W/Up"-style text for an action's keys (fixed is a key always added first).
+func _keys_text(action_name: String, fixed := "") -> String:
+	var parts: PackedStringArray = []
+	if fixed != "":
+		parts.append(fixed)
+	for k in settings.keys[action_name]:
+		if int(k) != 0:
+			parts.append(OS.get_keycode_string(int(k)))
+	return "/".join(parts) if not parts.is_empty() else "(none)"
+
+
+## Puts key on an action's slot (0 clears it), taking it off any other action.
+func _bind_key(action_name: String, slot: int, key: int) -> void:
+	if not settings.keys.has(action_name) or slot < 0 or slot > 1:
+		return
+	if FIXED_KEYS.has(key):
+		_toast("%s is fixed: pick another key" % OS.get_keycode_string(key))
+		return
+	if key != 0:
+		for a in settings.keys:
+			for i in 2:
+				if int(settings.keys[a][i]) == key and not (a == action_name and i == slot):
+					settings.keys[a][i] = 0
+					_toast("%s moved from %s" % [OS.get_keycode_string(key), _action_label(a)])
+	settings.keys[action_name][slot] = key
+	_save_settings()
+	_update_help_text()
+
+
+func _action_label(action_name: String) -> String:
+	for a in KEY_ACTIONS:
+		if a[0] == action_name:
+			return a[1]
+	return action_name
+
+
+## Keys that controller setups used to record for reset/camera (dongles that
+## send keystrokes) become ordinary keyboard bindings, if that slot is free.
+func _migrate_controller_keys() -> void:
+	var changed := false
+	for dk in bindings:
+		var b: Dictionary = bindings[dk]
+		for pair in [["resetKey", "reset"], ["cameraKey", "camera"]]:
+			if b.get(pair[0]) == null:
+				continue
+			var key := int(b[pair[0]])
+			b.erase(pair[0])
+			changed = true
+			if _key_action(key) == "" and not FIXED_KEYS.has(key):
+				var keys: Array = settings.keys[pair[1]]
+				if int(keys[0]) == 0:
+					keys[0] = key
+				elif int(keys[1]) == 0:
+					keys[1] = key
+	if changed:
+		ControllerConfig.save_bindings(bindings)
+		_save_settings()
+
+
 func _edge(id: String, pressed: bool) -> bool:
 	var was: bool = previous_buttons.get(id, false)
 	previous_buttons[id] = pressed
@@ -1763,13 +2073,13 @@ func _read_input(dt: float) -> Array:
 	if menu_open or (file_dialog != null and file_dialog.visible):
 		return [0.0, 0.0, 0.0]
 	# Keyboard (steering ramps in like a servo rather than snapping).
-	var left := _key(KEY_LEFT) or _key(KEY_A)
-	var right := _key(KEY_RIGHT) or _key(KEY_D)
+	var left := _action_down("left")
+	var right := _action_down("right")
 	var target := (1.0 if right else 0.0) - (1.0 if left else 0.0)
 	var rate := 7.0 if target == 0.0 else 4.0
 	keyboard_steer += clampf(target - keyboard_steer, -rate * dt, rate * dt)
-	var throttle := 1.0 if (_key(KEY_UP) or _key(KEY_W)) else 0.0
-	var brake := 1.0 if (_key(KEY_DOWN) or _key(KEY_S)) else 0.0
+	var throttle := 1.0 if _action_down("throttle") else 0.0
+	var brake := 1.0 if _action_down("brake") else 0.0
 	var steer := keyboard_steer
 	if autopilot:
 		throttle = 0.6
@@ -1895,7 +2205,7 @@ func _update_camera(dt: float) -> void:
 			var eye_lift := clampf(real_eye, EYE_MIN, EYE_MAX) - real_eye if real_eye > 0.2 else 0.0
 			# Stand at the front of the deck, just behind the rail, like a driver.
 			var f: float = placement.facing
-			origin.position = Vector3(placement.x + cos(f) * 0.45, rostrum_deck + eye_lift, placement.y + sin(f) * 0.45)
+			origin.position = Vector3(placement.x + cos(f) * 0.45, rostrum_deck + rostrum_eye_raise + eye_lift, placement.y + sin(f) * 0.45)
 			origin.rotation = Vector3(0, -f - PI / 2, 0)
 			vr_hud.visible = false
 		return

@@ -86,8 +86,9 @@ saves a frame and quits (also starts practice);
 - **Pause** (Esc / Tab, pad Start, VR left Y while driving): resume, reset,
   marshal, recentre (VR), camera, setup sheet, options, restart the session,
   main menu. In the menus the same key goes back a page.
-- **Options**: graphics (colours, VR resolution, Enter/Exit VR), sound
-  volume, controls (controller setup).
+- **Options**: three tabs: **Graphics** (display, quality, VR, racing line),
+  **Sound** (volume) and **Controls** (keyboard bindings, controllers, VR
+  controllers).
 
 Your choices (track source, session type, minutes, laps, cars, skill, class,
 ghost) are remembered.
@@ -317,24 +318,34 @@ One-time setup, because a desktop app needs its own Google OAuth client:
 
 ## Options and controller setup
 
-**Options** has **Enter VR / Exit VR**, **Colours** (tone mapping: Vivid, which matches the web
-sim's Neutral, or ACES / Filmic / AgX to compare), **VR resolution** (render
-scale over what the headset runtime recommends: 100–175%; shows the size per
-eye; if a change doesn't show straight away, restart), **Sound** (100/75/50/25%/off;
-**M** toggles it while driving) and **Controllers…**.
+**Options** has three tabs, each a list of grouped settings:
+
+- **Graphics**: *Display* (fullscreen, colours: tone mapping Vivid, which
+  matches the web sim's Neutral, or ACES / Filmic / AgX; FPS counter),
+  *Quality* (anti-aliasing Off/2×/4×/8×), *VR* (runtime, resolution 100–175%
+  of what the runtime recommends with the size per eye, Enter / Exit VR) and
+  *Racing line* (show it, colours).
+- **Sound**: master volume.
+- **Controls**: *Keyboard* bindings (two keys per action: throttle, brake,
+  steer, reset, camera, marshal, racing line, mute, help, pause; click a key
+  and press the new one, Backspace clears, Esc cancels; a key moves off any
+  action that had it; Defaults puts them back. Esc always pauses and F11 is
+  always fullscreen), *Controllers* (every connected controller, with Set up /
+  Remove) and *VR controllers* (drive with them or not).
 Display and sound choices are kept in `settings.json` next to the controller setups. The car waits (and goes quiet) while the menu is open. In VR the menu is a
 panel in front of you: point with either controller and pull the trigger to
 click (the thumbstick scrolls), or use the PC's mouse, which moves an orange
 cursor on the panel (the sim's window needs focus for that).
 
-**Controllers…** lists every connected USB controller. Anything that isn't a
+**Options → Controls** lists every connected USB controller. Anything that isn't a
 standard gamepad (an Arduino joystick wired to a transmitter, a transmitter
 dongle, a wheel) needs a one-off setup, the same steps as the web sim: full
 left, full right, throttle, brake (or skip), reset and camera buttons
-(optional; a keyboard key works too, for controllers that send keystrokes),
-then a test page with live bars, invert steering and a steering
+(optional), then a test page with live bars, invert steering and a steering
 deadzone. Live raw readings of every axis and button are shown during setup.
-Setups are saved per controller model in
+The wizard only sets up the controller: keyboard keys (including ones a
+dongle sends as keystrokes) are bound in the Keyboard group. Keys older
+setups recorded for reset/camera move there automatically. Setups are saved per controller model in
 `%APPDATA%\Godot\app_userdata\RC Track Sim (Godot prototype)\controller_bindings.json` and
 are used on the desktop and in VR. Set it up on the desktop first, so you
 don't need the VR controllers once you're holding the transmitter.
@@ -454,10 +465,10 @@ to regenerate `data/setup_fields.json`.
 
 | | |
 |---|---|
-| Keyboard | Esc/Tab pause (back in menus), W/↑ throttle, S/↓ brake, A/D or ←/→ steer, Space marshal, R reset, C camera, M sound on/off, G toggle SDFGI, H hide help |
+| Keyboard (defaults; change them in Options → Controls) | Esc/Tab pause (back in menus), W/↑ throttle, S/↓ brake, A/D or ←/→ steer, Space marshal, R reset, C camera, L racing line, M sound on/off, H hide help; F11 fullscreen; G toggles SDFGI if unbound |
 | Gamepad (any SDL-recognised pad) | RT throttle, LT brake, left stick steer, right stick fwd/back throttle/brake, B reset, Y camera, Start pause |
-| Set-up controllers (Arduino, dongles) | Steering, throttle, brake, reset and camera buttons as calibrated in Controllers… |
-| VR controllers | Left Y menu; point and trigger to click in the menu. Driving with them is off by default (so they can't fight a transmitter); turn on "Drive with the VR controllers" in Controllers… for: right trigger throttle, left trigger brake, thumbstick steer, A/X reset, right B camera |
+| Set-up controllers (Arduino, dongles) | Steering, throttle, brake, reset and camera buttons as calibrated in Options → Controls |
+| VR controllers | Left Y menu; point and trigger to click in the menu. Driving with them is off by default (so they can't fight a transmitter); turn on "Drive with VR controllers" in Options → Controls for: right trigger throttle, left trigger brake, thumbstick steer, A/X reset, right B camera |
 
 As in the web sim there's no reverse, and a pad or controller only counts once
 it has been seen at rest. Cameras: rostrum, chase, onboard, top (top is desktop only).

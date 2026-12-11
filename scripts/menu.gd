@@ -12,6 +12,7 @@ const MultiplayerPage = preload("res://scripts/multiplayer_page.gd")
 const EventPage = preload("res://scripts/event_page.gd")
 const ResultsPage = preload("res://scripts/results_page.gd")
 const LeaderboardPage = preload("res://scripts/leaderboard_page.gd")
+const OptionsPage = preload("res://scripts/options_page.gd")
 const Assets = preload("res://scripts/assets.gd")
 const UiStyle = preload("res://scripts/ui_style.gd")
 
@@ -24,7 +25,7 @@ static var FONT_BOLD: Font = UiStyle.FONT_BOLD
 
 ## Asks the main scene to do something: "resume", "reset", "marshal",
 ## "restart", "main_menu", "start" (session dict), "prefs" (single player
-## choices), "open_file", "camera" (mode), "colour", "vr_scale", "msaa", "vr_runtime", "fullscreen", "show_fps", "volume", "line_toggle", "line_style", "line_key" (keycode, -1 cancelled),
+## choices), "open_file", "camera" (mode), "colour", "vr_scale", "msaa", "vr_runtime", "fullscreen", "show_fps", "volume", "line_toggle", "line_style" (each with the new value, or null to step to the next), "bind_key" ([action, slot, keycode or 0]), "keys_default",
 ## "vr", "vr_drive", "recentre", "setup" (setup dictionary, after every change
 ## on the setup sheet), "quit"; online rooms: "online_host" (session dict),
 ## "online_join" (code), "online_leave", "online_start_race", "online_laps" (n),
@@ -41,8 +42,8 @@ const STEP_TEXT := {
 	"right": ["Steering: full right", "Now turn the steering fully RIGHT, then let it go back to centre.", false],
 	"throttle": ["Throttle", "Pull the throttle fully, then let go.", false],
 	"brake": ["Brake", "Push the trigger forward for brake fully, then let go.\nSkip if your controller has no brake.", true],
-	"reset": ["Reset button (optional)", "Press and release the button (or key) you want for resetting the car.", true],
-	"camera": ["Camera button (optional)", "Press and release the button (or key) you want for changing camera.", true],
+	"reset": ["Reset button (optional)", "Press and release the button you want for resetting the car.\n(Keyboard keys are set in Options → Controls.)", true],
+	"camera": ["Camera button (optional)", "Press and release the button you want for changing camera.", true],
 }
 
 var bindings: Dictionary = {}
@@ -56,6 +57,7 @@ var _multi: MultiplayerPage
 var _event: EventPage
 var _results: ResultsPage
 var _leaderboard: LeaderboardPage
+var _options: OptionsPage
 var _pause_restart: Button
 var _pause_main: Button
 var _pause_room: Button
@@ -79,22 +81,6 @@ var _results_detail: RichTextLabel
 var _session_label: Label
 var _camera_buttons: HBoxContainer
 var _recentre_button: Button
-var _vr_button: Button
-var _colour_button: Button
-var _scale_button: Button
-var _msaa_button: Button
-var _runtime_button: Button
-var _sound_button: Button
-var _fullscreen_button: Button
-var _fps_button: Button
-var _line_button: Button
-var _line_key_button: Button
-var _line_style_button: Button
-var _waiting_for_key := false # the next key pressed becomes the racing line key
-var _size_label: Label
-var _device_box: VBoxContainer
-var _vr_drive: CheckBox
-var _devices_key := ""
 
 # Wizard
 var _pad := -1
@@ -140,7 +126,7 @@ func _ready() -> void:
 	var stack := Control.new()
 	stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(stack)
-	for page_name in ["home", "signin", "options", "pause", "session_results", "devices", "wizard", "test"]:
+	for page_name in ["home", "signin", "pause", "session_results", "wizard", "test"]:
 		var page := VBoxContainer.new()
 		page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		page.add_theme_constant_override("separation", 12)
@@ -149,12 +135,15 @@ func _ready() -> void:
 		_pages[page_name] = page
 	_build_home(_pages.home)
 	_build_signin(_pages.signin)
-	_build_options(_pages.options)
 	_build_pause(_pages.pause)
 	_build_results(_pages.session_results)
-	_build_devices(_pages.devices)
 	_build_wizard(_pages.wizard)
 	_build_test(_pages.test)
+	_options = OptionsPage.new(back)
+	_options.action.connect(func(n: String, arg) -> void: action.emit(n, arg))
+	_options.setup_device.connect(_start_setup)
+	_options.bindings_edited.connect(_save)
+	_add_page(stack, "options", _options)
 	var sheet := SetupSheet.new()
 	sheet.changed.connect(func(s: Dictionary) -> void: action.emit("setup", s))
 	sheet.done.connect(back)
@@ -225,28 +214,6 @@ func _row(parent: Control) -> HBoxContainer:
 func _input(event: InputEvent) -> void:
 	if not is_visible_in_tree():
 		return
-	# Choosing the racing line key: the next key pressed (Esc cancels).
-	if _waiting_for_key and event is InputEventKey and event.pressed and not event.echo:
-		get_viewport().set_input_as_handled()
-		_waiting_for_key = false
-		if event.physical_keycode == KEY_ESCAPE:
-			action.emit("line_key", -1)
-		else:
-			action.emit("line_key", event.physical_keycode)
-		return
-	# Reset/camera steps: a key works too (some controllers send keystrokes).
-	if (_step == "reset" or _step == "camera") and _pages.wizard.visible and event is InputEventKey 			and event.pressed and not event.echo and event.physical_keycode != KEY_ESCAPE:
-		get_viewport().set_input_as_handled()
-		var key: int = event.physical_keycode
-		var d := _draft.duplicate()
-		var builtin := {KEY_R: "reset", KEY_C: "camera"}
-		if builtin.get(key) == _step:
-			_message.text = "%s already does that: no setup needed." % OS.get_keycode_string(key)
-		else:
-			d["resetKey" if _step == "reset" else "cameraKey"] = key
-			_message.text = "Detected key %s" % OS.get_keycode_string(key)
-		_advance(d)
-		return
 	if event is InputEventJoypadButton or event is InputEventJoypadMotion:
 		if not Input.is_joy_known(event.device) or bindings.has(ControllerConfig.device_key(event.device)):
 			get_viewport().set_input_as_handled()
@@ -256,12 +223,9 @@ func _show_page(page_name: String) -> void:
 	for k in _pages:
 		_pages[k].visible = k == page_name
 	_update_panel_style()
-	_devices_key = ""
 	if page_name == "wizard" or page_name == "test":
 		# Controller buttons pressed during setup mustn't click a focused button.
 		get_viewport().gui_release_focus()
-	if page_name == "devices":
-		_refresh_devices()
 
 
 ## The desktop main menu sits straight on the blurred hall; every other page
@@ -282,6 +246,9 @@ func current_page() -> String:
 
 ## Opens a page on top of the current one (Back returns to it).
 func go(page_name: String) -> void:
+	if page_name == "devices": # the controller list lives in Options → Controls now
+		page_name = "options"
+		_options.show_tab(2)
 	_nav.append(current_page())
 	_show_page(page_name)
 
@@ -605,42 +572,6 @@ func set_online_busy(busy: bool, error := "") -> void:
 
 # --- Options -------------------------------------------------------------------------
 
-func _build_options(p: VBoxContainer) -> void:
-	UiStyle.header(p, "Options", "settings")
-	_section(p, "Graphics")
-	var r := HFlowContainer.new() # wraps if the labels outgrow the panel
-	r.add_theme_constant_override("h_separation", 10)
-	r.add_theme_constant_override("v_separation", 10)
-	p.add_child(r)
-	_colour_button = _button("", func() -> void: action.emit("colour", null), r)
-	_scale_button = _button("", func() -> void: action.emit("vr_scale", null), r)
-	_msaa_button = _button("", func() -> void: action.emit("msaa", null), r)
-	_runtime_button = _button("", func() -> void: action.emit("vr_runtime", null), r)
-	_runtime_button.tooltip_text = "Which OpenXR runtime VR starts on. Changing it restarts the sim when VR is running."
-	_fullscreen_button = _button("", func() -> void: action.emit("fullscreen", null), r)
-	_fps_button = _button("", func() -> void: action.emit("show_fps", null), r)
-	_size_label = _label("", 17, Color(0.6, 0.62, 0.66))
-	_size_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	p.add_child(_size_label)
-	_vr_button = _button("Enter VR", func() -> void: action.emit("vr", null), _row(p))
-	_section(p, "Sound")
-	_sound_button = _button("", func() -> void: action.emit("volume", null), _row(p))
-	_section(p, "Controls")
-	_button("Controllers…", func() -> void: go("devices"), _row(p))
-	r = HFlowContainer.new()
-	r.add_theme_constant_override("h_separation", 10)
-	r.add_theme_constant_override("v_separation", 10)
-	p.add_child(r)
-	_line_button = _button("", func() -> void: action.emit("line_toggle", null), r)
-	_line_key_button = _button("", func() -> void:
-		_waiting_for_key = true
-		_line_key_button.text = "Racing line key: press a key… (Esc cancels)", r)
-	_line_style_button = _button("", func() -> void: action.emit("line_style", null), r)
-	p.add_child(_label("Keyboard: W/↑ throttle, S/↓ brake, A D/← → steer, R reset, C camera, Space marshal, M sound, Esc pause, F11 fullscreen. Gamepads work without setup; transmitter dongles and Arduino joysticks need a one-off setup in Controllers.", 17, Color(0.6, 0.62, 0.66)))
-	_spacer(p)
-	_button("Back", back, _row(p))
-
-
 # --- Pause menu (while driving) ----------------------------------------------------
 
 func _build_pause(p: VBoxContainer) -> void:
@@ -757,38 +688,13 @@ func refresh(s: Dictionary) -> void:
 	_designer_sub.text = "Desktop only" if s.in_vr else "Build your club's layout"
 	_designer_button.get_meta("update").call()
 	_update_panel_style()
-	_vr_drive.set_pressed_no_signal(s.vr_drive)
-	_colour_button.text = "Colours: " + s.colour
-	_scale_button.text = "VR resolution: " + s.vr_scale
-	_msaa_button.text = "Anti-aliasing: " + s.get("msaa", "2×")
-	_runtime_button.text = "VR runtime: " + s.get("vr_runtime", "System default")
-	_sound_button.text = "Sound: " + s.volume
-	_fullscreen_button.text = "Fullscreen: %s (F11)" % ("On" if s.get("fullscreen", false) else "Off")
-	_fps_button.text = "FPS counter: %s" % ("On" if s.get("show_fps", false) else "Off")
-	_waiting_for_key = false
-	_line_button.text = "Racing line: %s" % ("On" if s.get("line_on", false) else "Off")
-	_line_key_button.text = "Racing line key: %s" % s.get("line_key", "L")
-	_line_style_button.text = "Line colour: %s" % s.get("line_style", "")
-	_size_label.text = s.vr_size
+	_options.refresh(s)
 	if s.has("setup"):
 		_pages.setup.set_setup(s.setup)
 	_single.local_tracks = s.tracks
 	if s.has("prefs"):
 		_single.prefs = s.prefs.duplicate()
 	_single.refresh()
-	if s.in_vr:
-		_vr_button.text = "Exit VR (desktop)"
-		_vr_button.tooltip_text = ""
-	elif s.xr_ready and s.get("runtime_mismatch", false):
-		_vr_button.text = "Enter VR (restarts)"
-		_vr_button.tooltip_text = "VR is running on another runtime: restarts on the one picked above."
-	elif s.xr_ready:
-		_vr_button.text = "Enter VR"
-		_vr_button.tooltip_text = ""
-	else:
-		# Godot can only start OpenXR when the app starts.
-		_vr_button.text = "Enter VR (restarts)"
-		_vr_button.tooltip_text = "No headset was found when the sim started, so it restarts with the same track and settings. Start Virtual Desktop or SteamVR first."
 
 
 ## True while the wizard is listening to a controller (its input must not drive).
@@ -796,59 +702,15 @@ func is_capturing() -> bool:
 	return _pages.wizard.visible or _pages.test.visible
 
 
-# --- Devices page ------------------------------------------------------------------
-
-func _build_devices(p: VBoxContainer) -> void:
-	UiStyle.header(p, "Controllers", "device-gamepad")
-	p.add_child(_label("Set up a transmitter dongle, an Arduino joystick or any controller that isn't a standard gamepad. Standard gamepads work without setup.", 18, Color(0.75, 0.77, 0.8)))
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	p.add_child(scroll)
-	_device_box = VBoxContainer.new()
-	_device_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_device_box.add_theme_constant_override("separation", 10)
-	scroll.add_child(_device_box)
-	_vr_drive = CheckBox.new()
-	_vr_drive.text = "Drive with the VR controllers (triggers and sticks)"
-	_vr_drive.toggled.connect(func(on: bool) -> void: action.emit("vr_drive", on))
-	p.add_child(_vr_drive)
-	p.add_child(_label("Off: the VR controllers only open the menu (left Y) and point at it.", 17, Color(0.6, 0.62, 0.66)))
-	_button("Back", back, _row(p))
-
-
-func _refresh_devices() -> void:
-	var pads := Input.get_connected_joypads()
-	var key := ""
-	for id in pads:
-		key += "%d:%s;" % [id, ControllerConfig.device_key(id)]
-	key += str(bindings.keys())
-	if key == _devices_key:
-		return
-	_devices_key = key
-	for child in _device_box.get_children():
-		child.queue_free()
-	if pads.is_empty():
-		_device_box.add_child(_label("No controllers found. Plug one in; it appears here straight away.", 20, Color(0.75, 0.77, 0.8)))
-		return
-	for id in pads:
-		var dk := ControllerConfig.device_key(id)
-		var box := VBoxContainer.new()
-		_device_box.add_child(box)
-		var status := "set up" if bindings.has(dk) else ("standard gamepad: works without setup" if Input.is_joy_known(id) else "not set up")
-		box.add_child(_label("%s   (%s)" % [Input.get_joy_name(id), status], 20))
-		var r := _row(box)
-		_button("Set up again" if bindings.has(dk) else "Set up", func() -> void: _start_setup(id), r)
-		if bindings.has(dk):
-			_button("Remove setup", func() -> void:
-				bindings.erase(dk)
-				_save(), r)
-
-
 func _save() -> void:
 	ControllerConfig.save_bindings(bindings)
 	bindings_changed.emit(bindings)
-	_devices_key = ""
+
+
+## Back from the wizard to the controller list (Options → Controls).
+func _back_to_controls() -> void:
+	_options.show_tab(2)
+	_show_page("options")
 
 
 # --- Wizard ------------------------------------------------------------------------
@@ -874,7 +736,7 @@ func _build_wizard(p: VBoxContainer) -> void:
 	p.add_child(spacer)
 	var r := _row(p)
 	_skip_button = _button("Skip", _skip, r)
-	_button("Cancel", func() -> void: _show_page("devices"), r)
+	_button("Cancel", _back_to_controls, r)
 
 
 func _start_setup(id: int) -> void:
@@ -935,9 +797,6 @@ func _skip() -> void:
 
 func _process(_delta: float) -> void:
 	if not is_visible_in_tree():
-		return
-	if _pages.devices.visible:
-		_refresh_devices()
 		return
 	if not is_capturing():
 		return
@@ -1089,7 +948,7 @@ func _build_test(p: VBoxContainer) -> void:
 	r = _row(p)
 	_button("Save", _save_draft, r)
 	_button("Start again", func() -> void: _start_setup(_pad), r)
-	_button("Cancel", func() -> void: _show_page("devices"), r)
+	_button("Cancel", _back_to_controls, r)
 
 
 func _update_test(ch: PackedFloat64Array) -> void:
@@ -1103,8 +962,8 @@ func _update_test(ch: PackedFloat64Array) -> void:
 		ControllerConfig.channel_label(int(_draft.steer.channel)),
 		ControllerConfig.channel_label(int(_draft.throttle.channel)),
 		ControllerConfig.channel_label(int(brake.channel)) if brake != null else "none",
-		_control_text(_draft.get("resetButton"), _draft.get("resetKey")),
-		_control_text(_draft.get("cameraButton"), _draft.get("cameraKey"))]
+		_control_text(_draft.get("resetButton"), null),
+		_control_text(_draft.get("cameraButton"), null)]
 
 
 static func _control_text(button, key) -> String:
@@ -1123,10 +982,8 @@ func _save_draft() -> void:
 		"brake": _draft.get("brake"),
 		"resetButton": _draft.get("resetButton"),
 		"cameraButton": _draft.get("cameraButton"),
-		"resetKey": _draft.get("resetKey"),
-		"cameraKey": _draft.get("cameraKey"),
 		"steerDeadzone": _deadzone.value,
 		"invertSteer": _invert.button_pressed,
 	}
 	_save()
-	_show_page("devices")
+	_back_to_controls()

@@ -50,7 +50,8 @@ var _unlit: StandardMaterial3D
 var _fields := {}
 
 
-func build(size: Vector2) -> void:
+## club: the club's name, one line each, beside the time (Tibshelf's by default).
+func build(size: Vector2, club: Array = []) -> void:
 	_s = minf(size.x / W, size.y / H)
 	var amber := Color(1.0, 0.72, 0.12)
 	_lit = _flat(amber)
@@ -73,9 +74,9 @@ func build(size: Vector2) -> void:
 	for l in LABELS:
 		_label(font, l[0], l[3], amber, Vector2(l[1], l[2]))
 	var white := Color(0.9, 0.9, 0.88)
-	_label(font, "Tibshelf", 20, white, Vector2(382, 76))
-	_label(font, "Model Car", 20, white, Vector2(382, 100))
-	_label(font, "Racing Club", 20, white, Vector2(382, 124))
+	var lines: Array = club if not club.is_empty() else ["Tibshelf", "Model Car", "Racing Club"]
+	for i in mini(lines.size(), 3):
+		_label(font, str(lines[i]), 20, white, Vector2(382, 76 + 24 * i))
 	var window := _flat(Color(0.075, 0.075, 0.08))
 	for key in FIELDS:
 		var f: Array = FIELDS[key]

@@ -34,6 +34,11 @@ class Built:
 	var start_x := 0.0
 	var start_y := 0.0
 	var start_heading := 0.0
+	## Where qualifying cars line up, in metres back along the lane from the
+	## start line (a track's own release line); negative: found by StartSpots.
+	var release_back := -1.0
+	## A track's own painted finals grid, pole first: [x, y, heading] each.
+	var grid_marks: Array = []
 	var has_start_line := false
 	## Start line ends, race direction (unit) and centre.
 	var line_ax := 0.0

@@ -19,7 +19,7 @@ const LaneLine = preload("res://scripts/lane_line.gd")
 ## front tyres' share on top: above 1 the cars snap-spin in quick flicks
 ## (1.067 with 0.75 did), below 1 they push wide under power.
 const ASPHALT_GRIP := 0.8
-const ASPHALT_FRONT := 1.0
+const ASPHALT_FRONT := 1.025 # (+2.5%: a little more steering on and off power)
 ## Kerbs (surface code 2): raised this much (m), with ridges this tall (m)
 ## every KERB_WAVE m in three directions (60 degrees apart, so every kerb,
 ## whichever way it runs and whichever way it is crossed, is equally rough),
@@ -227,6 +227,8 @@ func built() -> TrackGeometry.Built:
 	b.start_x = float(meta.start.pos[0])
 	b.start_y = float(meta.start.pos[1])
 	b.start_heading = float(meta.start.heading)
+	b.release_back = float(meta.get("release_back", -1.0))
+	b.grid_marks = meta.get("grid", [])
 	return b
 
 
@@ -246,7 +248,7 @@ func lane_field() -> LaneLine:
 ## TrackGeometry.rostrum_placement, plus the deck's height.
 func rostrum() -> Dictionary:
 	var r: Dictionary = meta.rostrum
-	return {"x": float(r.pos[0]), "y": float(r.pos[1]), "facing": float(r.facing), "span": 6.0, "deck": float(r.deck)}
+	return {"x": float(r.pos[0]), "y": float(r.pos[1]), "facing": float(r.facing), "span": 6.0, "deck": float(r.deck), "eye_raise": float(r.get("eye_raise", 0.0))}
 
 
 ## The scenery, placed in the track frame.

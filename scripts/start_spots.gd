@@ -2,12 +2,14 @@
 ## website's startSpots.ts):
 ##   - Qualifying (and seeding): a heat (up to 6) lines up in rows of three
 ##     behind a release line a little before the timing line, at the exit of
-##     the corner before it: the front row 10 cm behind it, the next 20 cm
-##     behind them. Cars are sent off one at a time; each car's own run starts
-##     when it first crosses the timing line.
+##     the corner before it (or a track's own line, its release_back): the
+##     front row 10 cm behind it, the next 20 cm behind them. Cars are sent
+##     off one at a time; each car's own run starts when it first crosses
+##     the timing line.
 ##   - Finals (and every other race): a grid past the timing line, each car
 ##     1.5 m behind the one ahead, alternating sides, the back of the grid
-##     just past the line and pole furthest forward.
+##     just past the line and pole furthest forward (or a track's own
+##     painted grid, its grid_marks).
 ## Both follow the lane the timing line sits in, by walking along the middle
 ## of it in the barrier distance field, so they work on any track.
 extends RefCounted
@@ -71,11 +73,14 @@ static func _line_centre(built) -> Vector2:
 static func queue_poses(field, built, count: int) -> Array:
 	var fwd := Vector2(built.line_dx, built.line_dy)
 	var rows := ceili(count / float(ROW_SIZE))
-	var back := lane_path(field, _line_centre(built), -fwd, 3.0 + rows * (CAR_LENGTH + ROW_GAP))
+	var own: float = built.release_back
+	var back := lane_path(field, _line_centre(built), -fwd, maxf(own, 2.0) + 1.0 + rows * (CAR_LENGTH + ROW_GAP))
 	var length := (back.size() - 1) * STEP
-	# The release line: where the lane comes out of the corner before the
-	# timing line, 1 to 2.5 m back.
+	# The release line: the track's own (a painted line), or where the lane
+	# comes out of the corner before the timing line, 1 to 2.5 m back.
 	var release := clampf(_straight_length(back, deg_to_rad(25.0)) - 0.3, minf(1.0, length), 2.5)
+	if own > 0.0:
+		release = minf(own, length)
 	var out: Array = []
 	for i in count:
 		var row := i / ROW_SIZE
@@ -101,6 +106,13 @@ static func queue_poses(field, built, count: int) -> Array:
 ## A finals grid for count cars just past the timing line; empty if the
 ## straight is too short for one (the caller then grids behind the line).
 static func grid_poses(field, built, count: int) -> Array:
+	if built.grid_marks.size() >= count:
+		# The track's own painted grid.
+		var marks: Array = []
+		for i in count:
+			var g: Array = built.grid_marks[i]
+			marks.append({"x": float(g[0]), "y": float(g[1]), "heading": float(g[2])})
+		return marks
 	var fwd := Vector2(built.line_dx, built.line_dy)
 	var path := lane_path(field, _line_centre(built), fwd, 10.0)
 	var usable := _straight_length(path, deg_to_rad(20.0)) - 0.5

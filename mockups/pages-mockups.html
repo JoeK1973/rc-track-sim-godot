@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RC Track Sim · Options and Single player mockups</title>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+<style>
+  :root { --orange: #ff8a1f; --orange-2: #ffb24d; --ink: #0d0f13; --card: #1b1d24; --card-2: #15171d; --line: rgba(255,255,255,0.08);
+    --text: #eceef2; --dim: #9ea4af; --faint: #6b717c; --green: #46d17a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #07080a; color: var(--text); font-family: Rajdhani, sans-serif; }
+  .sheet { width: 1600px; margin: 0 auto; padding: 40px 0 80px; }
+  .caption { font: 600 22px Rajdhani; color: var(--dim); letter-spacing: 0.04em; margin: 44px 0 14px; }
+  .caption b { color: var(--orange); font-weight: 700; margin-right: 10px; }
+  .board { position: relative; width: 1600px; height: 900px; overflow: hidden; border-radius: 14px; background: var(--ink); box-shadow: 0 30px 80px rgba(0,0,0,0.6); }
+  .bg { position: absolute; inset: -40px; background: url(img/bg_rostrum.png) center/cover; filter: blur(16px) brightness(0.45) saturate(0.85); }
+  .panel { position: absolute; background: rgba(17,18,23,0.97); border: 1px solid var(--line); border-radius: 16px;
+    box-shadow: 0 40px 90px rgba(0,0,0,0.7), inset 0 1px 0 rgba(255,255,255,0.04); }
+
+  /* header */
+  .head { display: flex; align-items: center; gap: 16px; padding: 26px 32px 0; }
+  .badge { width: 46px; height: 46px; border-radius: 11px; background: #0b0c10; border: 1px solid var(--line); display: grid; place-items: center; }
+  .badge i { font-size: 26px; color: var(--orange); }
+  .title { font: 700 34px Rajdhani; letter-spacing: 0.06em; text-transform: uppercase; }
+  .back { margin-left: auto; display: flex; align-items: center; gap: 10px; padding: 10px 18px; border-radius: 10px; background: #23262e; border: 1px solid var(--line); font: 600 20px Rajdhani; }
+  .back i { font-size: 20px; color: var(--dim); }
+
+  /* tabs */
+  .tabs { display: flex; gap: 6px; padding: 18px 32px 0; border-bottom: 1px solid var(--line); }
+  .tab { display: flex; align-items: center; gap: 10px; padding: 12px 22px 14px; font: 700 21px Rajdhani; letter-spacing: 0.05em; text-transform: uppercase; color: var(--dim); position: relative; }
+  .tab i { font-size: 22px; }
+  .tab.on { color: var(--text); }
+  .tab.on i { color: var(--orange); }
+  .tab.on::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: -1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--orange); }
+
+  /* groups and rows */
+  .body { padding: 22px 32px 0; display: grid; gap: 18px; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
+  .group { background: var(--card-2); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .ghead { display: flex; align-items: center; gap: 10px; padding: 12px 18px; font: 700 16px Rajdhani; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); border-bottom: 1px solid var(--line); background: rgba(255,255,255,0.015); }
+  .ghead i { font-size: 18px; color: var(--orange-2); }
+  .row { display: flex; align-items: center; gap: 16px; padding: 12px 18px; min-height: 58px; border-top: 1px solid rgba(255,255,255,0.04); }
+  .row:first-of-type { border-top: 0; }
+  .row .l { flex: 1; }
+  .row .l b { display: block; font: 600 20px Rajdhani; }
+  .row .l span { display: block; font: 500 15px Rajdhani; color: var(--faint); margin-top: 1px; }
+  .seg { display: flex; background: #0e0f13; border: 1px solid var(--line); border-radius: 9px; padding: 3px; }
+  .seg div { padding: 6px 14px; border-radius: 6px; font: 600 17px Rajdhani; color: var(--dim); }
+  .seg div.on { background: var(--orange); color: #1b1006; }
+  .sel { display: flex; align-items: center; gap: 10px; padding: 8px 14px; min-width: 230px; border-radius: 9px; background: #23262e; border: 1px solid var(--line); font: 600 18px Rajdhani; }
+  .sel i { margin-left: auto; color: var(--dim); }
+  .toggle { width: 50px; height: 28px; border-radius: 14px; background: #2a2d35; position: relative; border: 1px solid var(--line); }
+  .toggle::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #8a909b; }
+  .toggle.on { background: var(--orange); }
+  .toggle.on::after { left: 25px; background: #fff; }
+  .slider { width: 260px; height: 6px; border-radius: 3px; background: #2a2d35; position: relative; }
+  .slider .f { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--orange); }
+  .slider .k { position: absolute; top: -7px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.6); }
+  .val { font: 700 18px Rajdhani; width: 52px; text-align: right; }
+  .btn { display: inline-flex; align-items: center; gap: 10px; padding: 9px 16px; border-radius: 9px; background: #23262e; border: 1px solid var(--line); font: 600 18px Rajdhani; }
+  .btn i { color: var(--dim); font-size: 19px; }
+  .btn.pri { background: var(--orange); color: #1b1006; border-color: transparent; }
+  .btn.pri i { color: #1b1006; }
+  .note { font: 500 15px Rajdhani; color: var(--faint); }
+  .key { display: inline-grid; place-items: center; min-width: 74px; height: 32px; padding: 0 12px; border-radius: 7px; background: #262931; border: 1px solid rgba(255,255,255,0.12); border-bottom-width: 3px; font: 700 17px Rajdhani; }
+  .key.empty { color: var(--faint); font-weight: 600; border-style: dashed; border-bottom-width: 1px; background: transparent; }
+  .key.wait { border-color: var(--orange); color: var(--orange-2); background: rgba(255,138,31,0.08); }
+  .keys { display: grid; grid-template-columns: 1fr 92px 92px; }
+  .keys .row { display: contents; }
+  .keys .c { padding: 4px 18px; border-top: 1px solid rgba(255,255,255,0.04); display: flex; align-items: center; }
+  .keys .c.k { padding: 4px 6px; justify-content: center; }
+  .keys .hd { font: 700 13px Rajdhani; letter-spacing: 0.12em; color: var(--faint); text-transform: uppercase; padding-top: 10px; padding-bottom: 6px; border-top: 0; }
+  .dev { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-top: 1px solid rgba(255,255,255,0.04); }
+  .dev i.d { font-size: 28px; color: var(--dim); }
+  .dev b { font: 600 19px Rajdhani; display: block; }
+  .dev span { font: 500 15px Rajdhani; color: var(--faint); }
+  .pill { font: 700 13px Rajdhani; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 9px; border-radius: 999px; }
+  .pill.g { background: rgba(70,209,122,0.14); color: var(--green); }
+  .pill.o { background: rgba(255,138,31,0.15); color: var(--orange-2); }
+  .foot { position: absolute; left: 32px; right: 32px; bottom: 22px; display: flex; align-items: center; gap: 12px; }
+
+  /* single player */
+  .lbl { font: 700 14px Rajdhani; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint); }
+  .search { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 14px; border-radius: 10px; background: #0e0f13; border: 1px solid var(--line); color: var(--faint); font: 500 18px Rajdhani; }
+  .tl { display: flex; flex-direction: column; }
+  .tr { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border-radius: 10px; border: 1px solid transparent; }
+  .tr .th { width: 64px; height: 42px; border-radius: 6px; background: #0b0c10; border: 1px solid var(--line); display: grid; place-items: center; }
+  .tr b { font: 600 19px Rajdhani; display: block; }
+  .tr span { font: 500 15px Rajdhani; color: var(--faint); }
+  .tr .m { margin-left: auto; text-align: right; font: 600 15px Rajdhani; color: var(--dim); }
+  .tr.on { background: linear-gradient(90deg, rgba(255,138,31,0.16), rgba(255,138,31,0.04)); border-color: rgba(255,138,31,0.55); }
+  .star { color: #ffcb47; }
+  .card { background: var(--card-2); border: 1px solid var(--line); border-radius: 12px; }
+  .stat { display: flex; flex-direction: column; gap: 2px; }
+  .stat b { font: 700 24px Rajdhani; }
+  .stat span { font: 600 13px Rajdhani; letter-spacing: 0.1em; text-transform: uppercase; color: var(--faint); }
+  .mode { flex: 1; padding: 10px 14px; border-radius: 11px; background: #191b21; border: 1px solid var(--line); }
+  .mode i { font-size: 26px; color: var(--dim); }
+  .mode b { display: block; font: 700 20px Rajdhani; margin-top: 6px; }
+  .mode span { font: 500 15px Rajdhani; color: var(--faint); }
+  .mode.on { border-color: var(--orange); background: linear-gradient(180deg, rgba(255,138,31,0.14), rgba(255,138,31,0.03)); box-shadow: 0 0 0 1px rgba(255,138,31,0.3); }
+  .mode.on i { color: var(--orange); }
+  .step { display: flex; align-items: center; gap: 0; border-radius: 9px; background: #0e0f13; border: 1px solid var(--line); }
+  .step div { width: 38px; height: 38px; display: grid; place-items: center; color: var(--dim); font-size: 18px; }
+  .step b { min-width: 86px; text-align: center; font: 700 19px Rajdhani; }
+  .cls { flex: 1; padding: 10px 14px; border-radius: 11px; background: #191b21; border: 1px solid var(--line); position: relative; }
+  .cls b { font: 700 20px Rajdhani; display: block; }
+  .cls .kv { font: 600 15px Rajdhani; color: var(--orange-2); }
+  .cls .bars { display: grid; grid-template-columns: 62px 1fr; gap: 4px 10px; margin-top: 6px; align-items: center; font: 600 13px Rajdhani; letter-spacing: 0.06em; color: var(--faint); text-transform: uppercase; }
+  .cls .bar { height: 5px; border-radius: 3px; background: #2a2d35; position: relative; overflow: hidden; }
+  .cls .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--dim); border-radius: 3px; }
+  .cls.on { border-color: var(--orange); background: linear-gradient(180deg, rgba(255,138,31,0.14), rgba(255,138,31,0.03)); }
+  .cls.on .bar i { background: var(--orange); }
+  .summary { display: flex; align-items: center; gap: 18px; padding: 14px 18px; border-radius: 12px; background: #0e0f13; border: 1px solid var(--line); }
+  .summary .s { font: 600 18px Rajdhani; color: var(--dim); }
+  .summary .s b { color: var(--text); }
+  .go { margin-left: auto; display: flex; align-items: center; gap: 12px; padding: 0 40px; height: 60px; border-radius: 11px; background: linear-gradient(180deg, #ff9a35, #f07a10); color: #1b1006; font: 700 26px Rajdhani; letter-spacing: 0.1em; text-transform: uppercase; box-shadow: 0 10px 30px rgba(255,120,20,0.35); }
+  .go i { font-size: 26px; }
+  .numb { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--orange); color: #1b1006; font: 700 17px Rajdhani; }
+  .numb.d { background: #2a2d35; color: var(--dim); }
+</style>
+</head>
+<body>
+<div class="sheet">
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="trk" viewBox="0 0 190 120"><path d="M22 20 H150 Q170 20 170 40 V52 Q170 64 156 64 H96 Q84 64 84 76 V84 Q84 100 100 100 H160 Q172 100 170 108 M22 20 Q8 20 8 36 V86 Q8 104 26 104 H58 Q72 104 72 90 V54 Q72 42 84 42 H128" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
+<!-- ===================== OPTIONS: GRAPHICS ===================== -->
+<div class="caption"><b>1</b>Options · Graphics tab: settings as labelled rows, grouped into cards</div>
+<div class="board">
+  <div class="bg"></div>
+  <div class="panel" style="left:290px; top:60px; width:1020px; height:780px;">
+    <div class="head"><div class="badge"><i class="ti ti-settings"></i></div><div class="title">Options</div><div class="back"><i class="ti ti-arrow-left"></i>Back</div></div>
+    <div class="tabs">
+      <div class="tab on"><i class="ti ti-device-desktop"></i>Graphics</div>
+      <div class="tab"><i class="ti ti-volume"></i>Sound</div>
+      <div class="tab"><i class="ti ti-keyboard"></i>Controls</div>
+    </div>
+    <div class="body">
+      <div class="cols">
+        <div style="display:grid; gap:18px;">
+          <div class="group">
+            <div class="ghead"><i class="ti ti-device-desktop"></i>Display</div>
+            <div class="row"><div class="l"><b>Fullscreen</b><span>F11 toggles it any time</span></div><div class="toggle on"></div></div>
+            <div class="row"><div class="l"><b>Colours</b><span>Tone mapping</span></div><div class="sel">Vivid (like web)<i class="ti ti-chevron-down"></i></div></div>
+            <div class="row"><div class="l"><b>FPS counter</b></div><div class="toggle on"></div></div>
+          </div>
+          <div class="group">
+            <div class="ghead"><i class="ti ti-sparkles"></i>Quality</div>
+            <div class="row"><div class="l"><b>Anti-aliasing</b><span>Smoother edges on distant cars</span></div><div class="seg"><div>Off</div><div>2×</div><div class="on">4×</div><div>8×</div></div></div>
+          </div>
+        </div>
+        <div style="display:grid; gap:18px;">
+          <div class="group">
+            <div class="ghead"><i class="ti ti-cardboards"></i>VR</div>
+            <div class="row"><div class="l"><b>Runtime</b><span>Restarts the sim if VR is running</span></div><div class="sel">System default (Virtual Desktop)<i class="ti ti-chevron-down"></i></div></div>
+            <div class="row"><div class="l"><b>Resolution</b><span>2016 × 2112 per eye</span></div><div class="seg"><div class="on">100%</div><div>125%</div><div>150%</div><div>175%</div></div></div>
+            <div class="row"><div class="l"><b>Headset</b><span>Not started: the sim restarts with VR on</span></div><div class="btn pri"><i class="ti ti-cardboards"></i>Enter VR</div></div>
+          </div>
+          <div class="group">
+            <div class="ghead"><i class="ti ti-route"></i>Racing line</div>
+            <div class="row"><div class="l"><b>Show racing line</b><span>Key: L (change in Controls)</span></div><div class="toggle"></div></div>
+            <div class="row"><div class="l"><b>Line colours</b></div><div class="sel">Brake / coast / power<i class="ti ti-chevron-down"></i></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== OPTIONS: CONTROLS ===================== -->
+<div class="caption"><b>2</b>Options · Controls tab: keyboard bindings live here; the wizard only sets up controllers</div>
+<div class="board">
+  <div class="bg"></div>
+  <div class="panel" style="left:290px; top:60px; width:1020px; height:780px;">
+    <div class="head"><div class="badge"><i class="ti ti-settings"></i></div><div class="title">Options</div><div class="back"><i class="ti ti-arrow-left"></i>Back</div></div>
+    <div class="tabs">
+      <div class="tab"><i class="ti ti-device-desktop"></i>Graphics</div>
+      <div class="tab"><i class="ti ti-volume"></i>Sound</div>
+      <div class="tab on"><i class="ti ti-keyboard"></i>Controls</div>
+    </div>
+    <div class="body">
+      <div class="cols" style="grid-template-columns: 1.12fr 1fr;">
+        <div class="group">
+          <div class="ghead"><i class="ti ti-keyboard"></i>Keyboard<span style="margin-left:auto; text-transform:none; letter-spacing:0; font-weight:600; color:var(--faint)">Click a key, then press the new one</span></div>
+          <div class="keys">
+            <div class="c hd">Action</div><div class="c k hd">Key</div><div class="c k hd">Second</div>
+            <div class="c">Throttle</div><div class="c k"><span class="key">W</span></div><div class="c k"><span class="key">↑</span></div>
+            <div class="c">Brake / reverse</div><div class="c k"><span class="key">S</span></div><div class="c k"><span class="key">↓</span></div>
+            <div class="c">Steer left</div><div class="c k"><span class="key">A</span></div><div class="c k"><span class="key">←</span></div>
+            <div class="c">Steer right</div><div class="c k"><span class="key">D</span></div><div class="c k"><span class="key">→</span></div>
+            <div class="c">Reset car</div><div class="c k"><span class="key">R</span></div><div class="c k"><span class="key wait">Press…</span></div>
+            <div class="c">Change camera</div><div class="c k"><span class="key">C</span></div><div class="c k"><span class="key empty">—</span></div>
+            <div class="c">Marshal</div><div class="c k"><span class="key">Space</span></div><div class="c k"><span class="key empty">—</span></div>
+            <div class="c">Racing line</div><div class="c k"><span class="key">L</span></div><div class="c k"><span class="key empty">—</span></div>
+            <div class="c">Mute sound</div><div class="c k"><span class="key">M</span></div><div class="c k"><span class="key empty">—</span></div>
+            <div class="c">Pause</div><div class="c k"><span class="key">Tab</span></div><div class="c k"><span class="key empty">—</span></div>
+          </div>
+          <div class="row" style="border-top:1px solid rgba(255,255,255,0.06)"><div class="l note">Esc always pauses · Backspace clears a key</div><div class="btn"><i class="ti ti-restore"></i>Defaults</div></div>
+        </div>
+        <div style="display:grid; gap:18px;">
+          <div class="group">
+            <div class="ghead"><i class="ti ti-device-gamepad"></i>Controllers</div>
+            <div class="dev"><i class="ti ti-device-gamepad-2 d"></i><div style="flex:1"><b>Xbox Wireless Controller</b><span>Standard gamepad</span></div><span class="pill g">Ready</span></div>
+            <div class="dev"><i class="ti ti-antenna d"></i><div style="flex:1"><b>FrSky Taranis dongle</b><span>Steering A0 · throttle A1</span></div><span class="pill o">Set up</span></div>
+            <div class="row"><div class="l note">Transmitter dongles and Arduino joysticks need a one-off setup</div><div class="btn"><i class="ti ti-adjustments"></i>Controllers…</div></div>
+          </div>
+          <div class="group">
+            <div class="ghead"><i class="ti ti-cardboards"></i>VR controllers</div>
+            <div class="row"><div class="l"><b>Drive with VR controllers</b><span>Triggers and sticks; off = menu only</span></div><div class="toggle"></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== SINGLE PLAYER A ===================== -->
+<div class="caption"><b>3</b>Single player · A: track browser left, the session builder right, a summary bar with the Race button</div>
+<div class="board">
+  <div class="bg"></div>
+  <div class="panel" style="left:110px; top:50px; width:1380px; height:800px;">
+    <div class="head" style="padding-bottom:18px; border-bottom:1px solid var(--line)"><div class="badge"><i class="ti ti-steering-wheel"></i></div><div class="title">Single player</div><div class="back"><i class="ti ti-arrow-left"></i>Back</div></div>
+    <div style="display:grid; grid-template-columns: 520px minmax(0, 1fr); gap:24px; padding:18px 28px 0;">
+      <!-- track browser -->
+      <div style="display:flex; flex-direction:column; gap:12px;">
+        <div style="display:flex; align-items:center; gap:10px;"><span class="numb">1</span><span class="lbl" style="font-size:16px; color:var(--text)">Track</span>
+          <div class="seg" style="margin-left:auto"><div>This computer</div><div>My tracks</div><div class="on">Public</div></div></div>
+        <div style="display:flex; gap:10px;"><div class="search" style="flex:1"><i class="ti ti-search"></i>Search by track or creator</div><div class="btn" style="height:44px"><i class="ti ti-refresh"></i></div></div>
+        <div class="card tl" style="padding:6px; height:420px; overflow:hidden;">
+          <div class="tr on"><div class="th"><svg width="54" height="34" style="color:var(--orange)"><use href="#trk"/></svg></div><div><b>Joe Test 1</b><span>by JoeK · <span class="star">★</span> Frome RCCC official</span></div><div class="m">19 × 12 m</div></div>
+          <div class="tr"><div class="th"><svg width="54" height="34" style="color:var(--dim)"><use href="#trk"/></svg></div><div><b>Frome Track 3</b><span>by JoeK · <span class="star">★</span> Frome RCCC official</span></div><div class="m">19 × 12 m</div></div>
+          <div class="tr"><div class="th"><svg width="54" height="34" style="color:var(--dim)"><use href="#trk"/></svg></div><div><b>Joe K – Frome idea</b><span>by JoeK</span></div><div class="m">19 × 12 m</div></div>
+          <div class="tr"><div class="th"><svg width="54" height="34" style="color:var(--dim)"><use href="#trk"/></svg></div><div><b>Frome Track 4</b><span>by JoeK</span></div><div class="m">19 × 12 m</div></div>
+          <div class="tr"><div class="th"><svg width="54" height="34" style="color:var(--dim)"><use href="#trk"/></svg></div><div><b>Frome Track 5</b><span>by JoeK</span></div><div class="m">19 × 12 m</div></div>
+          <div class="tr"><div class="th"><svg width="54" height="34" style="color:var(--dim)"><use href="#trk"/></svg></div><div><b>Frome Track 6</b><span>by JoeK</span></div><div class="m">19 × 12 m</div></div>
+          <div class="tr"><div class="th"><svg width="54" height="34" style="color:var(--dim)"><use href="#trk"/></svg></div><div><b>Frome Track 7</b><span>by JoeK</span></div><div class="m">19 × 12 m</div></div>
+        </div>
+        <div class="note">11 tracks</div>
+      </div>
+      <!-- session builder -->
+      <div style="display:flex; flex-direction:column; gap:12px; min-width:0;">
+        <div class="card" style="display:flex; gap:20px; padding:16px; align-items:center;">
+          <div style="width:200px; height:116px; border-radius:10px; background:#0b0c10; border:1px solid var(--line); display:grid; place-items:center;"><svg width="176" height="104" style="color:#e9ebef"><use href="#trk"/></svg></div>
+          <div style="flex:1; display:flex; flex-direction:column; gap:12px;">
+            <div><div style="font:700 28px Rajdhani">Joe Test 1</div><div class="note" style="font-size:16px">by JoeK · <span class="star">★</span> official (Frome RCCC)</div></div>
+            <div style="display:flex; gap:28px;"><div class="stat"><b>19 × 12 m</b><span>Hall</span></div><div class="stat"><b>61 m</b><span>Lap</span></div><div class="stat"><b>9.42</b><span>Your best</span></div><div class="stat"><b>8.96</b><span>Record</span></div></div>
+          </div>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px;"><span class="numb">2</span><span class="lbl" style="font-size:16px; color:var(--text)">Session</span></div>
+        <div style="display:flex; gap:12px;">
+          <div class="mode"><i class="ti ti-road"></i><b>Open practice</b><span>Drive as long as you like</span></div>
+          <div class="mode"><i class="ti ti-stopwatch"></i><b>Timed practice</b><span>Best lap in 5 min</span></div>
+          <div class="mode on"><i class="ti ti-flag-3"></i><b>Race vs AI</b><span>Grid start, laps</span></div>
+        </div>
+        <div class="card" style="display:flex; align-items:center; gap:14px; padding:12px 16px;">
+          <span class="lbl">Laps</span><div class="step"><div><i class="ti ti-minus"></i></div><b>5</b><div><i class="ti ti-plus"></i></div></div>
+          <span class="lbl">Opponents</span><div class="step"><div><i class="ti ti-minus"></i></div><b>5</b><div><i class="ti ti-plus"></i></div></div>
+          <span class="lbl">AI</span><div class="seg"><div>Easy</div><div>Medium</div><div class="on">Hard</div></div>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px;"><span class="numb">3</span><span class="lbl" style="font-size:16px; color:var(--text)">Car class</span></div>
+        <div style="display:flex; gap:12px;">
+          <div class="cls"><b>Beginner</b><span class="kv">2300kV</span><div class="bars"><span>Speed</span><div class="bar"><i style="width:45%"></i></div><span>Handling</span><div class="bar"><i style="width:90%"></i></div></div></div>
+          <div class="cls on"><b>Club</b><span class="kv">3450kV</span><div class="bars"><span>Speed</span><div class="bar"><i style="width:70%"></i></div><span>Handling</span><div class="bar"><i style="width:65%"></i></div></div></div>
+          <div class="cls"><b>Modified</b><span class="kv">5000kV</span><div class="bars"><span>Speed</span><div class="bar"><i style="width:100%"></i></div><span>Handling</span><div class="bar"><i style="width:40%"></i></div></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="foot" style="left:28px; right:28px;">
+      <div class="btn"><i class="ti ti-tool"></i>Setup sheet</div>
+      <div class="btn"><i class="ti ti-trophy"></i>Leaderboard</div>
+      <div class="summary" style="flex:1; margin-left:8px; padding:0 0 0 18px; border:0; background:transparent;">
+        <div class="s"><b>Joe Test 1</b> · Race · <b>5 laps</b> · 5 Hard AI · <b>Club</b></div>
+        <div class="go"><i class="ti ti-player-play-filled"></i>Race</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== SINGLE PLAYER B ===================== -->
+<div class="caption"><b>4</b>Single player · B: full-bleed track preview, three steps in a row, the hall stays visible</div>
+<div class="board">
+  <div class="bg" style="filter: blur(6px) brightness(0.55) saturate(0.9);"></div>
+  <div style="position:absolute; inset:0; background: linear-gradient(90deg, rgba(6,7,10,0.92) 0%, rgba(6,7,10,0.7) 40%, rgba(6,7,10,0.25) 100%);"></div>
+  <div style="position:absolute; left:70px; top:52px; display:flex; align-items:center; gap:16px;">
+    <div class="badge"><i class="ti ti-steering-wheel"></i></div><div class="title">Single player</div>
+  </div>
+  <div class="back" style="position:absolute; right:70px; top:56px;"><i class="ti ti-arrow-left"></i>Back</div>
+  <!-- big track header -->
+  <div style="position:absolute; left:70px; top:140px; width:860px;">
+    <div class="lbl">Selected track · Public</div>
+    <div style="font:700 64px Rajdhani; letter-spacing:0.02em; line-height:1; margin-top:8px;">JOE TEST 1</div>
+    <div style="font:600 20px Rajdhani; color:var(--dim); margin-top:8px;">by JoeK · <span class="star">★</span> official (Frome RCCC) · 19 × 12 m · 61 m lap</div>
+    <div style="display:flex; gap:34px; margin-top:20px;"><div class="stat"><b>9.42</b><span>Your best (Club)</span></div><div class="stat"><b>8.96</b><span>Track record</span></div><div class="stat"><b>12</b><span>Drivers</span></div></div>
+  </div>
+  <div style="position:absolute; right:80px; top:120px; width:520px; height:330px; border-radius:14px; background:rgba(8,9,12,0.7); border:1px solid var(--line); display:grid; place-items:center;">
+    <svg width="460" height="290" style="color:#f0f2f5; filter: drop-shadow(0 0 12px rgba(255,138,31,0.35))"><use href="#trk"/></svg>
+    <div class="btn" style="position:absolute; left:14px; bottom:14px;"><i class="ti ti-list"></i>Change track</div>
+  </div>
+  <!-- steps -->
+  <div style="position:absolute; left:70px; right:70px; top:478px; display:grid; grid-template-columns: 1.15fr 1fr 1fr; gap:18px;">
+    <div class="panel" style="position:relative; padding:18px;">
+      <div style="display:flex; align-items:center; gap:10px; margin-bottom:12px;"><span class="numb">1</span><span class="lbl" style="font-size:16px; color:var(--text)">Session</span></div>
+      <div style="display:grid; gap:8px;">
+        <div class="mode" style="display:flex; align-items:center; gap:12px; padding:10px 14px;"><i class="ti ti-road"></i><div><b style="margin:0; font-size:18px">Open practice</b></div></div>
+        <div class="mode" style="display:flex; align-items:center; gap:12px; padding:10px 14px;"><i class="ti ti-stopwatch"></i><div><b style="margin:0; font-size:18px">Timed practice</b></div></div>
+        <div class="mode on" style="display:flex; align-items:center; gap:12px; padding:10px 14px;"><i class="ti ti-flag-3"></i><div><b style="margin:0; font-size:18px">Race vs AI</b></div></div>
+      </div>
+    </div>
+    <div class="panel" style="position:relative; padding:18px;">
+      <div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;"><span class="numb">2</span><span class="lbl" style="font-size:16px; color:var(--text)">Race</span></div>
+      <div style="display:grid; grid-template-columns: 100px 1fr; gap:12px 10px; align-items:center;">
+        <span class="lbl">Laps</span><div class="step" style="width:max-content"><div><i class="ti ti-minus"></i></div><b>5</b><div><i class="ti ti-plus"></i></div></div>
+        <span class="lbl">Opponents</span><div class="step" style="width:max-content"><div><i class="ti ti-minus"></i></div><b>5</b><div><i class="ti ti-plus"></i></div></div>
+        <span class="lbl">AI</span><div class="seg" style="width:max-content"><div>Easy</div><div>Medium</div><div class="on">Hard</div></div>
+      </div>
+    </div>
+    <div class="panel" style="position:relative; padding:18px;">
+      <div style="display:flex; align-items:center; gap:10px; margin-bottom:12px;"><span class="numb">3</span><span class="lbl" style="font-size:16px; color:var(--text)">Car class</span></div>
+      <div style="display:grid; gap:8px;">
+        <div class="cls" style="display:flex; align-items:center; padding:10px 14px;"><b style="font-size:18px">Beginner</b><span class="kv" style="margin-left:auto">2300kV · 35 km/h</span></div>
+        <div class="cls on" style="display:flex; align-items:center; padding:10px 14px;"><b style="font-size:18px">Club</b><span class="kv" style="margin-left:auto">3450kV · 58 km/h</span></div>
+        <div class="cls" style="display:flex; align-items:center; padding:10px 14px;"><b style="font-size:18px">Modified</b><span class="kv" style="margin-left:auto">5000kV · 84 km/h</span></div>
+      </div>
+    </div>
+  </div>
+  <div style="position:absolute; left:70px; right:70px; bottom:40px; display:flex; align-items:center; gap:12px;">
+    <div class="btn"><i class="ti ti-tool"></i>Setup sheet</div>
+    <div class="btn"><i class="ti ti-trophy"></i>Leaderboard</div>
+    <div class="go" style="height:66px; padding:0 54px;"><i class="ti ti-player-play-filled"></i>Race</div>
+  </div>
+</div>
+
+</div>
+<script>
+  // #b1..#b4 shows one board alone at 1600×900 (for screenshots).
+  const m = location.hash.match(/^#b(\d)$/);
+  if (m) {
+    document.querySelectorAll('.caption').forEach((c) => c.remove());
+    document.querySelectorAll('.board').forEach((b, i) => { if (i + 1 !== +m[1]) b.remove(); else b.style.borderRadius = '0'; });
+    document.querySelector('.sheet').style.cssText = 'width:1600px; padding:0; margin:0';
+  }
+</script>
+</body>
+</html>

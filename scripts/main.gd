@@ -31,6 +31,7 @@ const CarpetWear = preload("res://scripts/carpet_wear.gd")
 const StartSpots = preload("res://scripts/start_spots.gd")
 const OutdoorTrack = preload("res://scripts/outdoor_track.gd")
 const TripleScreen = preload("res://scripts/triple_screen.gd")
+const Version = preload("res://scripts/version.gd")
 
 const PHYSICS_DT := 1.0 / 500.0
 const ROSTRUM_HEIGHT := HallBuilder.ROSTRUM_HEIGHT
@@ -186,6 +187,7 @@ var settings := {"colour": "linear", "vr_scale": 1.0, "msaa": 2, "vr_runtime": "
 	# Triple monitors: bezel gap in pixels (both bezels), side screens' angle and
 	# vertical field of view in degrees (0 = each camera's own).
 	"triple": false, "triple_bezel": 0.0, "triple_angle": 45.0, "triple_fov": 0.0, "triple_rostrum": "follow",
+	"auto_update": true, # check GitHub for a new version at start-up (scripts/boot.gd)
 	"single": {"source": "local", "mode": "open", "minutes": 5, "speed_class": "club", "ghost": true, "ai": 3, "skill": "medium", "race_laps": 5}}
 
 # Session -----------------------------------------------------------------------
@@ -400,6 +402,8 @@ func _load_settings() -> void:
 			settings.line_style = data.line_style
 		if data.get("triple") is bool:
 			settings.triple = data.triple
+		if data.get("auto_update") is bool:
+			settings.auto_update = data.auto_update
 		if data.get("triple_rostrum") in ["follow", "track"]:
 			settings.triple_rostrum = data.triple_rostrum
 		for k in TRIPLE_LIMITS:
@@ -1063,6 +1067,7 @@ func _menu_state() -> Dictionary:
 		"triple": settings.triple, "triple_bezel": float(settings.triple_bezel),
 		"triple_angle": float(settings.triple_angle), "triple_fov": float(settings.triple_fov),
 		"triple_rostrum": settings.triple_rostrum,
+		"auto_update": settings.auto_update, "version": Version.current(),
 		"triple_text": _triple_text(),
 		"line_on": settings.line_on,
 		"keys": settings.keys, "key_actions": KEY_ACTIONS,
@@ -1185,6 +1190,9 @@ func _on_menu_action(what: String, arg) -> void:
 			_update_triple()
 			_save_settings()
 			menu.refresh(_menu_state())
+		"auto_update":
+			settings.auto_update = bool(arg)
+			_save_settings()
 		"triple_rostrum":
 			settings.triple_rostrum = "track" if arg == "track" else "follow"
 			cam_initialised = false

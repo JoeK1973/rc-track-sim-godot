@@ -15,6 +15,7 @@ const LeaderboardPage = preload("res://scripts/leaderboard_page.gd")
 const OptionsPage = preload("res://scripts/options_page.gd")
 const Assets = preload("res://scripts/assets.gd")
 const UiStyle = preload("res://scripts/ui_style.gd")
+const Version = preload("res://scripts/version.gd")
 
 ## The look (scripts/ui_style.gd): dark panels, orange accents, Rajdhani.
 const ACCENT := UiStyle.ACCENT
@@ -356,6 +357,9 @@ func _build_home(p: VBoxContainer) -> void:
 	_account_button.add_theme_font_size_override("font_size", 20)
 	_account_button.add_theme_color_override("font_color", Color(1, 0.7, 0.35))
 	_account_button.add_theme_color_override("font_hover_color", Color(1, 0.8, 0.5))
+	var version := _label("Version " + Version.current(), 14, DIM)
+	version.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	p.add_child(version)
 
 
 func _gap(p: Control, height: int) -> void:

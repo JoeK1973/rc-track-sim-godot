@@ -16,7 +16,7 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 
 config/name="RC Track Sim (Godot prototype)"
 config/description="Standalone desktop + OpenXR drive simulator for tracks from the RC Track Designer."
-run/main_scene="res://main.tscn"
+run/main_scene="res://boot.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 
 [display]

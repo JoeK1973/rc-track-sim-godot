@@ -566,3 +566,25 @@ It uses the Godot Engine, the Godot WebRTC add-on and the libraries inside it,
 the Rajdhani font, Tabler Icons and a Poly Haven texture, each under its own
 licence: see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Keep those
 notices with any copy of the game, including exported builds.
+
+## Releases and updates
+
+Pushing a tag such as `v0.2.0` runs `.github/workflows/release.yml`: GitHub
+builds the Windows game with `tools/release/build_release.py` and publishes a
+release with `manifest.json`, `game.pck` (everything but the tracks, ~60 MB),
+`tracks.pck` (~200 MB) and `RC-Track-Sim-windows.zip` for a fresh install. The
+workflow needs the repository secret `GOOGLE_OAUTH_JSON` (the contents of
+`data/google_oauth.json`), and the repository must be public for the game to
+download releases.
+
+The game starts in `boot.tscn` (`scripts/boot.gd`): an exported build checks
+the latest release, downloads a newer `game.pck` (and `tracks.pck` only when
+the `tracks/` folder changed) into `user://updates`, checks their SHA-256,
+loads them and starts `main.tscn`. Offline it starts with what it has.
+Options → Updates turns the check off; `--no-update` skips it once and
+`--update-url=http://…` checks another server (for testing).
+
+An update can only replace the game data. When a release needs a fresh
+download (a new Godot version, a changed WebRTC library or project settings
+such as the input map), bump `"exe"` in `version.json`: older copies then tell
+the player to download the new zip instead.

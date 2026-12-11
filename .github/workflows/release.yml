@@ -1,0 +1,88 @@
+# Builds the Windows game and publishes it as a GitHub Release, which the
+# in-game updater (scripts/boot.gd) picks up the next time the sim starts.
+#
+# Release a version by pushing a tag:   git tag v0.2.0 && git push origin v0.2.0
+# or run it by hand from the Actions tab (Run workflow, enter the version).
+#
+# Needs the repository secret GOOGLE_OAUTH_JSON: the contents of
+# data/google_oauth.json (gitignored), so Google sign-in works in the build.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, e.g. 0.2.0"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: "4.7.2"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: v
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            V="${{ inputs.version }}"
+          else
+            V="${GITHUB_REF_NAME#v}"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Building version $V"
+
+      - name: Install Godot and the export templates
+        run: |
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          wget -q "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q "Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" "$RUNNER_TEMP/godot"
+          wget -q "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          dest="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$dest"
+          unzip -q "Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -d "$RUNNER_TEMP/tpz"
+          mv "$RUNNER_TEMP"/tpz/templates/* "$dest/"
+          rm -f ./*.zip ./*.tpz
+
+      - name: Google sign-in settings
+        env:
+          GOOGLE_OAUTH_JSON: ${{ secrets.GOOGLE_OAUTH_JSON }}
+        run: |
+          if [ -n "$GOOGLE_OAUTH_JSON" ]; then
+            printf '%s' "$GOOGLE_OAUTH_JSON" > data/google_oauth.json
+          else
+            echo "::warning::No GOOGLE_OAUTH_JSON secret: Google sign-in won't work in this build"
+          fi
+
+      - name: Restore the import cache
+        uses: actions/cache@v4
+        with:
+          path: .godot
+          key: godot-import-${{ env.GODOT_VERSION }}-${{ hashFiles('**/*.import', 'project.godot') }}
+          restore-keys: godot-import-${{ env.GODOT_VERSION }}-
+
+      - name: Import assets
+        run: |
+          "$RUNNER_TEMP/godot" --headless --path . --import || true
+
+      - name: Build
+        run: python3 tools/release/build_release.py --godot "$RUNNER_TEMP/godot" --version "${{ steps.v.outputs.version }}" --out build/release
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v${{ steps.v.outputs.version }}"
+          gh release create "$tag" build/release/manifest.json build/release/game.pck \
+            build/release/tracks.pck build/release/RC-Track-Sim-windows.zip \
+            --title "RC Track Sim $tag" --generate-notes --target "$GITHUB_SHA"

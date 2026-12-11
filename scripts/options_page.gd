@@ -34,6 +34,8 @@ var _triple_angle: HSlider
 var _triple_bezel: HSlider
 var _triple_fov: HSlider
 var _triple_rostrum: PanelContainer
+var _auto_update: TextureButton
+var _update_row: HBoxContainer
 var _runtime: OptionButton
 var _runtime_row: HBoxContainer
 var _scale: PanelContainer
@@ -140,6 +142,10 @@ func _build_graphics(p: VBoxContainer) -> void:
 	_line_row = UiStyle.setting_row(g, "Show racing line", "", _line_on)
 	_line_style = UiStyle.select(func(i: int) -> void: action.emit("line_style", _state.line_styles[i]))
 	UiStyle.setting_row(g, "Line colours", "", _line_style)
+
+	g = UiStyle.group(p, "Updates", "restore")
+	_auto_update = UiStyle.switch(func(on: bool) -> void: action.emit("auto_update", on))
+	_update_row = UiStyle.setting_row(g, "Check for updates", "", _auto_update)
 
 
 ## A slider with its value beside it; emits `action_name` as it moves.
@@ -504,6 +510,8 @@ func refresh(s: Dictionary) -> void:
 	_set_slider(_triple_bezel, float(s.get("triple_bezel", 0.0)))
 	_set_slider(_triple_fov, float(s.get("triple_fov", 0.0)))
 	UiStyle.segmented_select(_triple_rostrum, 1 if s.get("triple_rostrum", "follow") == "track" else 0)
+	_auto_update.set_pressed_no_signal(s.get("auto_update", true))
+	UiStyle.set_note(_update_row, "Version %s · looks for a newer one on GitHub each time the sim starts" % s.get("version", "dev"))
 	# VR
 	_runtime.clear()
 	_runtime.add_item(s.get("runtime_default", "System default"))

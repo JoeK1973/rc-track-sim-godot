@@ -1,4 +1,4 @@
-# RC Track Sim: Godot prototype
+# RC Track Sim (Desktop version)
 
 A standalone desktop + OpenXR game built from the drive simulator in the web
 app (`rc-track-sim/components/drive/`). It shares no code with the web repo at

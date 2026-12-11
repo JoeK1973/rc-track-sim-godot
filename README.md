@@ -545,3 +545,11 @@ GLTFLoader import, append `export { paintBodyAtlas, paintLivery, TEX_W, TEX_H, A
 copy `three.module.js` and `three.core.js` into `tools/bake_livery/three/`,
 run `python bake_server.py <that folder>` and open http://127.0.0.1:8765/.
 PNGs land in `png/`; copy them to `assets/textures/livery/`.
+
+## Licence
+
+The project's own code is under the MIT licence: see [`LICENSE`](LICENSE).
+It uses the Godot Engine, the Godot WebRTC add-on and the libraries inside it,
+the Rajdhani font, Tabler Icons and a Poly Haven texture, each under its own
+licence: see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Keep those
+notices with any copy of the game, including exported builds.

@@ -32,6 +32,8 @@ const StartSpots = preload("res://scripts/start_spots.gd")
 const OutdoorTrack = preload("res://scripts/outdoor_track.gd")
 const TripleScreen = preload("res://scripts/triple_screen.gd")
 const Version = preload("res://scripts/version.gd")
+const Liveries = preload("res://scripts/liveries.gd")
+const LiveryViewer = preload("res://scripts/livery_viewer.gd")
 
 const PHYSICS_DT := 1.0 / 500.0
 const ROSTRUM_HEIGHT := HallBuilder.ROSTRUM_HEIGHT
@@ -49,6 +51,7 @@ var env: Environment
 var probe: ReflectionProbe
 var desk_cam: Camera3D
 var triple: TripleScreen # three views across triple monitors (Options → Graphics)
+var livery_viewer: LiveryViewer # main menu → Liveries, while open
 var _spanning := false # the window is borderless across separate monitors
 var origin: XROrigin3D
 var xr_cam: XRCamera3D
@@ -188,6 +191,7 @@ var settings := {"colour": "linear", "vr_scale": 1.0, "msaa": 2, "vr_runtime": "
 	# vertical field of view in degrees (0 = each camera's own).
 	"triple": false, "triple_bezel": 0.0, "triple_angle": 45.0, "triple_fov": 0.0, "triple_rostrum": "follow",
 	"auto_update": true, # check GitHub for a new version at start-up (scripts/boot.gd)
+	"livery": "blaze", # the player's car: a stock livery or "custom:<file>" (scripts/liveries.gd)
 	"single": {"source": "local", "mode": "open", "minutes": 5, "speed_class": "club", "ghost": true, "ai": 3, "skill": "medium", "race_laps": 5}}
 
 # Session -----------------------------------------------------------------------
@@ -404,6 +408,8 @@ func _load_settings() -> void:
 			settings.triple = data.triple
 		if data.get("auto_update") is bool:
 			settings.auto_update = data.auto_update
+		if data.get("livery") is String and (data.livery in Liveries.STOCK or Liveries.is_custom(data.livery)):
+			settings.livery = data.livery
 		if data.get("triple_rostrum") in ["follow", "track"]:
 			settings.triple_rostrum = data.triple_rostrum
 		for k in TRIPLE_LIMITS:
@@ -1124,6 +1130,28 @@ func _place_vr_panel() -> void:
 	vr_panel.transform = Transform3D(Basis.looking_at(-fwd, Vector3.UP, true).scaled(Vector3.ONE * s), pos)
 
 
+## The Livery Viewer (main menu → Liveries) over everything, the menu hidden
+## until it closes.
+func _open_livery_viewer() -> void:
+	if livery_viewer != null or in_vr:
+		return
+	var layer := CanvasLayer.new()
+	layer.layer = 60
+	add_child(layer)
+	livery_viewer = LiveryViewer.new()
+	livery_viewer.current = settings.livery
+	livery_viewer.chosen.connect(func(id: String) -> void: _on_menu_action("livery", id))
+	livery_viewer.closed.connect(func() -> void:
+		layer.queue_free()
+		livery_viewer = null
+		get_viewport().disable_3d = triple != null and triple.active
+		menu_centre.visible = menu_open and not in_vr and not designer_open
+		menu.refresh(_menu_state()))
+	layer.add_child(livery_viewer)
+	menu_centre.visible = false
+	get_viewport().disable_3d = true # the viewer covers the hall: don't draw it
+
+
 func _on_menu_action(what: String, arg) -> void:
 	match what:
 		"resume":
@@ -1192,6 +1220,13 @@ func _on_menu_action(what: String, arg) -> void:
 			menu.refresh(_menu_state())
 		"auto_update":
 			settings.auto_update = bool(arg)
+			_save_settings()
+		"liveries":
+			_open_livery_viewer()
+		"livery":
+			settings.livery = str(arg)
+			if car_visual != null:
+				car_visual.set_livery(settings.livery)
 			_save_settings()
 		"triple_rostrum":
 			settings.triple_rostrum = "track" if arg == "track" else "follow"
@@ -1474,6 +1509,7 @@ func _build_world(track: Dictionary) -> void:
 	world.add_child(probe)
 
 	car_visual = CarVisual.new()
+	car_visual.livery = settings.livery
 	world.add_child(car_visual)
 
 	# LED timing board just off the right-hand edge of the track, as seen from
@@ -1562,6 +1598,7 @@ func _build_outdoor_world(track: Dictionary) -> void:
 	sun.directional_shadow_max_distance = 90.0
 
 	car_visual = CarVisual.new()
+	car_visual.livery = settings.livery
 	world.add_child(car_visual)
 
 	placement = outdoor.rostrum()
@@ -2674,6 +2711,8 @@ func _join_room(raw: String) -> void:
 ## In the room: drive its track freely until the host starts a race.
 func _enter_room(conn: RoomConnection, my_name: String, track: Dictionary) -> void:
 	online = OnlineRace.new()
+	# Other players see a custom livery as the stock blue one (for now).
+	online.livery = settings.livery if settings.livery in Liveries.STOCK else "blaze"
 	add_child(online)
 	online.setup(conn, client.uid, my_name, _room_track(track))
 	online.race_start.connect(_on_race_start)

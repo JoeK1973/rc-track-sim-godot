@@ -9,6 +9,7 @@ extends Node3D
 
 const Assets = preload("res://scripts/assets.gd")
 const CarPhysics = preload("res://scripts/car_physics.gd")
+const Liveries = preload("res://scripts/liveries.gd")
 
 const WHEEL_TRACK := 0.082
 ## Base colours of the website's liveries (carModel.ts LIVERIES), used when a
@@ -16,8 +17,12 @@ const WHEEL_TRACK := 0.082
 const LIVERY_BASES := {"blaze": Color("#1f56d1"), "venom": Color("#2bd13e"), "silver": Color("#c3c8ce"),
 	"scarlet": Color("#d91f26"), "sunburst": Color("#ffcc12")}
 
-## Set before adding to the scene, or later with set_livery().
+## Set before adding to the scene, or later with set_livery(): a stock id or
+## a custom livery's ("custom:<file>", scripts/liveries.gd).
 var livery := "blaze"
+## Set before adding to the scene: the detailed body (touring_car_hi.glb, the
+## Livery Viewer's) in place of the game's.
+var hi_detail := false
 var _body_material: StandardMaterial3D
 var _body_atlas := true # the converted body (atlas) rather than the Blender one
 var _touring := false # the touring car model (touring_car.glb)
@@ -53,7 +58,9 @@ func _ready() -> void:
 	var car := Assets.scene("res://assets/models/car.glb")
 	# The touring car (website tools/blender/convert_touring_car.py) is
 	# preferred: body only, plus the wheel pivots WheelFR/FL/RR/RL.
-	var touring := Assets.scene("res://assets/models/touring_car.glb")
+	var touring: Node3D = Assets.scene("res://assets/models/touring_car_hi.glb") if hi_detail else null
+	if touring == null:
+		touring = Assets.scene("res://assets/models/touring_car.glb")
 	var converted := Assets.scene("res://assets/models/car_body.glb") if touring == null else null
 	if car == null:
 		push_error("car.glb missing")
@@ -72,7 +79,15 @@ func _ready() -> void:
 				if point != null:
 					wheel_points[n] = point.position
 			var mi := Assets.meshes(body)[0] as MeshInstance3D
-			var source := Assets.surface_material(mi, 0) as StandardMaterial3D
+			# The painted surface; the underside ("Underside", plain dark grey)
+			# and the windows ("Glass", tinted see-through) keep their own.
+			var paint_surface := 0
+			for s in mi.mesh.get_surface_count():
+				var sm := Assets.surface_material(mi, s)
+				if sm != null and not UNPAINTED.has(sm.resource_name):
+					paint_surface = s
+					break
+			var source := Assets.surface_material(mi, paint_surface) as StandardMaterial3D
 			var m := (source.duplicate() if source != null else StandardMaterial3D.new()) as StandardMaterial3D
 			# Painted Lexan: the model's metalness map reads as chrome.
 			m.metallic_texture = null
@@ -81,11 +96,19 @@ func _ready() -> void:
 			m.clearcoat = 1.0
 			m.clearcoat_roughness = 0.06
 			m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			# No normal map: Tripo's has its own paint scheme in it as bumps,
+			# which shows through every livery. The mesh carries the shape.
+			m.normal_enabled = false
+			m.normal_texture = null
 			_touring_blaze = m.albedo_texture
 			_body_material = m
 			_touring = true
 			for mesh in Assets.meshes(body):
-				(mesh as MeshInstance3D).material_override = m
+				var mesh_instance := mesh as MeshInstance3D
+				for s in mesh_instance.mesh.get_surface_count():
+					var sm := Assets.surface_material(mesh_instance, s)
+					if sm == null or not UNPAINTED.has(sm.resource_name):
+						mesh_instance.set_surface_override_material(s, m)
 	if body == null and converted != null:
 		body = converted.find_child("Body", true, false) as Node3D
 		if body != null:
@@ -120,6 +143,7 @@ func _ready() -> void:
 
 	# Wheels.
 	var wheel_model := car.find_child("Wheel", true, false) as Node3D
+	_real_rims(wheel_model)
 	var places := [
 		[CarPhysics.CAR_A, WHEEL_TRACK, true],
 		[CarPhysics.CAR_A, -WHEEL_TRACK, true],
@@ -134,12 +158,9 @@ func _ready() -> void:
 		var spinner := Node3D.new()
 		var wheel := Node3D.new()
 		if place[1] < 0:
-			wheel.scale = Vector3(1, 1, -1) # outer face points away from the car
-		# The model's own tyres touch the floor, so its pivot height is their
-		# radius: draw the wheel that size to fill the arch (looks only; the
-		# physics keep WHEEL_RADIUS).
-		if wheel_points.has(point_names[i]):
-			wheel.scale *= clampf(pivot.position.y / CarPhysics.WHEEL_RADIUS, 0.8, 1.3)
+			# Outer face away from the car: turned round, not mirrored (a mirrored
+			# wheel shades itself, its shadow pass culling the wrong faces).
+			wheel.rotation.y = PI
 		if wheel_model != null:
 			var w := wheel_model.duplicate() as Node3D
 			w.position = Vector3.ZERO
@@ -160,6 +181,38 @@ func _ready() -> void:
 		touring.free()
 
 	_add_contact_shadow()
+
+
+## The real wheels: 53 mm rims in 64 mm tyres. car.glb's tyre is right
+## (64 mm) but its rim is 47 mm, so the rim's parts (everything but the
+## rubber) are widened about the axle (the mesh's z axis).
+const RIM_DIAMETER := 0.053
+const MODEL_RIM_DIAMETER := 0.0472
+
+
+## The touring body's surfaces no livery paints over.
+const UNPAINTED := ["Underside", "Glass"]
+
+
+func _real_rims(model: Node3D) -> void:
+	if model == null:
+		return
+	var k := RIM_DIAMETER / MODEL_RIM_DIAMETER
+	for mi in Assets.meshes(model):
+		var mesh_instance := mi as MeshInstance3D
+		var src := mesh_instance.mesh
+		var out := ArrayMesh.new()
+		for s in src.get_surface_count():
+			var arrays := src.surface_get_arrays(s)
+			var mat := Assets.surface_material(mesh_instance, s)
+			if mat == null or not mat.resource_name.begins_with("Rubber"):
+				var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+				for i in verts.size():
+					verts[i] = Vector3(verts[i].x * k, verts[i].y * k, verts[i].z)
+				arrays[Mesh.ARRAY_VERTEX] = verts
+			out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			out.surface_set_material(s, src.surface_get_material(s))
+		mesh_instance.mesh = out
 
 
 func _adopt(node: Node3D) -> void:
@@ -226,9 +279,17 @@ func _add_contact_shadow() -> void:
 ## and 18° at full lock). front_pivots[0] is the right wheel, [1] the left.
 ## One of the website's liveries: blaze, venom, silver, scarlet, sunburst.
 func set_livery(id: String) -> void:
-	livery = id if LIVERY_BASES.has(id) else "blaze"
+	livery = id if LIVERY_BASES.has(id) or Liveries.is_custom(id) else "blaze"
 	if _body_material == null:
 		return
+	if Liveries.is_custom(livery):
+		# The player's own design: only the touring car has its layout.
+		var custom := Liveries.texture(livery) if _touring else null
+		if custom != null:
+			_body_material.albedo_texture = custom
+			_body_material.metallic = 0.05
+			return
+		livery = "blaze"
 	if _touring:
 		var tex: Texture2D = _touring_blaze if livery == "blaze" else Assets.texture("res://assets/textures/livery/touring_%s.jpg" % livery)
 		_body_material.albedo_texture = tex if tex != null else _touring_blaze

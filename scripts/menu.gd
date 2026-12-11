@@ -30,7 +30,7 @@ static var FONT_BOLD: Font = UiStyle.FONT_BOLD
 ## "vr", "vr_drive", "recentre", "setup" (setup dictionary, after every change
 ## on the setup sheet), "quit"; online rooms: "online_host" (session dict),
 ## "online_join" (code), "online_leave", "online_start_race", "online_laps" (n),
-## "online_lobby", "online_drive".
+## "online_lobby", "online_drive"; "liveries" (open the Livery Viewer).
 signal action(name: String, arg)
 ## The controller bindings were changed and saved.
 signal bindings_changed(bindings: Dictionary)
@@ -64,6 +64,7 @@ var _pause_main: Button
 var _pause_room: Button
 var _pause_designer: Button
 var _designer_button: Button
+var _liveries_button: Button
 var _designer_sub: Label
 var _account_dot: Panel
 var _panel_dark: StyleBox
@@ -308,12 +309,15 @@ func _build_home(p: VBoxContainer) -> void:
 	row.add_theme_constant_override("separation", 19)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	p.add_child(row)
-	for item in [["Options", "adjustments-horizontal", func() -> void: go("options")],
+	for item in [["Liveries", "brush", func() -> void: action.emit("liveries", null)],
+			["Options", "adjustments-horizontal", func() -> void: go("options")],
 			["Results", "trophy", func() -> void: _on_multi_request("results", null)],
 			["Quit", "power", func() -> void: action.emit("quit", null)]]:
 		var b := _button(item[0].to_upper(), item[2], row)
 		b.icon = Assets.texture("res://assets/ui/icons/%s.svg" % item[1])
-		b.custom_minimum_size = Vector2(246, 54)
+		b.custom_minimum_size = Vector2(180, 54)
+		if item[0] == "Liveries":
+			_liveries_button = b # desktop only (hidden in VR)
 		b.add_theme_font_override("font", FONT_BOLD)
 		b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_spacer(p)
@@ -689,6 +693,7 @@ func refresh(s: Dictionary) -> void:
 	_pause_main.text = "Leave room" if online else "Main menu"
 	_pause_designer.visible = s.get("from_designer", false)
 	_designer_button.disabled = s.in_vr
+	_liveries_button.visible = not s.in_vr
 	_designer_sub.text = "Desktop only" if s.in_vr else "Build your club's layout"
 	_designer_button.get_meta("update").call()
 	_update_panel_style()

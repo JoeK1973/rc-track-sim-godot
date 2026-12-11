@@ -16,6 +16,10 @@ on:
       version:
         description: "Version, e.g. 0.2.0"
         required: true
+      publish:
+        description: "Publish the release (untick to only check that it builds)"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -28,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Version
         id: v
@@ -65,7 +69,7 @@ jobs:
           fi
 
       - name: Restore the import cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .godot
           key: godot-import-${{ env.GODOT_VERSION }}-${{ hashFiles('**/*.import', 'project.godot') }}
@@ -79,6 +83,7 @@ jobs:
         run: python3 tools/release/build_release.py --godot "$RUNNER_TEMP/godot" --version "${{ steps.v.outputs.version }}" --out build/release
 
       - name: Publish the release
+        if: github.event_name == 'push' || inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

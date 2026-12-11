@@ -1,5 +1,7 @@
 # RC Track Sim (Desktop version)
 
+A companion app to the web app RC Track Designer - https://rc-track-sim.vercel.app
+
 A standalone desktop + OpenXR game built from the drive simulator in the web
 app (`rc-track-sim/components/drive/`). It shares no code with the web repo at
 run time; it signs in to the same rc-track-sim account and reads the same

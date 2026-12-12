@@ -1,4 +1,4 @@
-# RC Track Sim (Desktop version)
+# RC Track Designer (Desktop version)
 
 A companion app to the web app RC Track Designer - https://rc-track-sim.vercel.app
 

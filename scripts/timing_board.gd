@@ -41,7 +41,8 @@ var _unlit: StandardMaterial3D
 var _fields := {}
 
 
-func build(track_name: String) -> void:
+## standing: on its own legs, not hung on a wall.
+func build(track_name: String, standing := true) -> void:
 	_lit = StandardMaterial3D.new()
 	_lit.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_lit.albedo_color = Color8(0xff, 0x34, 0x18)
@@ -71,7 +72,7 @@ func build(track_name: String) -> void:
 	frame_mat.roughness = 0.5
 	frame_mat.metallic = 0.3
 	_box(frame_mat, Vector3(BOARD_W + 0.12, _board_h + 0.12, 0.1), Vector3(0, _centre_y, 0))
-	for x in [-BOARD_W / 2.0 + 0.25, BOARD_W / 2.0 - 0.25]:
+	for x in [-BOARD_W / 2.0 + 0.25, BOARD_W / 2.0 - 0.25] if standing else []:
 		_box(frame_mat, Vector3(0.08, _centre_y, 0.08), Vector3(x, _centre_y / 2.0, -0.06))
 		_box(frame_mat, Vector3(0.12, 0.04, 0.7), Vector3(x, 0.02, -0.06))
 

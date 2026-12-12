@@ -4,6 +4,9 @@
 extends SceneTree
 
 const DesignModel = preload("res://scripts/designer/design_model.gd")
+const HallMargins = preload("res://scripts/hall_margins.gd")
+const TrackGeometry = preload("res://scripts/track_geometry.gd")
+const TrackLoader = preload("res://scripts/track_loader.gd")
 
 var failures := 0
 
@@ -109,6 +112,25 @@ func _run() -> void:
 	n.load_dict(JSON.parse_string(JSON.stringify(data)))
 	check("round trip", n.pieces.size() == 2 and n.measurements.size() == 1 and is_equal_approx(n.measurements[0].distance, 5.0)
 		and n.direction_arrow.rotation == 45.0 and n.track_length == 12.0 and n.name == "Test")
+	# Margins: kept only once set, and what the hall makes of them.
+	check("no margins until set", not data.has("hallMargins") and n.hall_margins == null)
+	m.hall_margins = HallMargins.none()
+	m.rostrum = "left"
+	m.set_margin("top", 1.0, true)
+	m.set_margin("right", 2.0, true)
+	n.load_dict(JSON.parse_string(JSON.stringify(m.to_dict())))
+	check("margins round trip", n.hall_margins == m.hall_margins, n.hall_margins)
+	var loaded: Dictionary = TrackLoader.normalise(JSON.parse_string(JSON.stringify(m.to_dict())))
+	var real := HallMargins.effective(loaded.hallMargins, "left")
+	check("a 0 m rostrum side still fits the rostrum", real.left.gap == HallMargins.ROSTRUM_ROOM and real.bottom.gap == 0.0, real)
+	check("tables only where they fit", real.right.pitTables and not real.top.pitTables and not real.left.pitTables, real)
+	for side in HallMargins.SIDES:
+		for size in [Vector2(12, 8), Vector2(3, 2), Vector2(1, 1), Vector2(50, 10)]:
+			var stand: Dictionary = TrackGeometry.rostrum_placement(side, size.x, size.y, HallMargins.none())
+			var front := Vector2(stand.x, stand.y) + Vector2(cos(stand.facing), sin(stand.facing)) * 0.665
+			check("rostrum at the %s of %s is off the track" % [side, size], not Rect2(Vector2.ZERO, size).has_point(front), front)
+	var tight := TrackGeometry.build_track([], 12.0, 8.0, null, HallMargins.none(), "left")
+	check("the fence is the wall where there's no gap", TrackGeometry.clearance_at(6.0, 0.1, tight.segments, tight.circles) < 0.101)
 	check("format_length", DesignModel.format_length(0.3) == "30cm" and DesignModel.format_length(2.5) == "2.5m" and DesignModel.format_length(1.0) == "1m",
 		[DesignModel.format_length(0.3), DesignModel.format_length(2.5), DesignModel.format_length(1.0)])
 	print("%d failure%s" % [failures, "" if failures == 1 else "s"])

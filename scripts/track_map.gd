@@ -31,7 +31,7 @@ func set_track(track) -> void:
 	elif track != null and track.get("pieces") is Array:
 		_length = maxf(1.0, float(track.get("trackLength", 1.0)))
 		_width = maxf(1.0, float(track.get("trackWidth", 1.0)))
-		_built = TrackGeometry.build_track(track.pieces, _length, _width, track.get("directionArrow"))
+		_built = TrackGeometry.build_track(track.pieces, _length, _width, track.get("directionArrow"), track.get("hallMargins"), str(track.get("rostrum", "bottom")))
 	queue_redraw()
 
 

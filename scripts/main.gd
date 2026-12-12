@@ -10,6 +10,7 @@ const CarSetup = preload("res://scripts/car_setup.gd")
 const XrRuntimes = preload("res://scripts/xr_runtimes.gd")
 const LaneLine = preload("res://scripts/lane_line.gd")
 const HallBuilder = preload("res://scripts/hall_builder.gd")
+const HallMargins = preload("res://scripts/hall_margins.gd")
 const CarVisual = preload("res://scripts/car_visual.gd")
 const TrackLoader = preload("res://scripts/track_loader.gd")
 const ControllerConfig = preload("res://scripts/controller_config.gd")
@@ -1471,18 +1472,18 @@ func _build_world(track: Dictionary) -> void:
 	track_length = track.trackLength
 	track_width = track.trackWidth
 	rostrum_side = track.rostrum
-	built = TrackGeometry.build_track(track.pieces, track_length, track_width, track.directionArrow)
+	built = TrackGeometry.build_track(track.pieces, track_length, track_width, track.directionArrow, track.get("hallMargins"), rostrum_side)
 	colliders = TrackColliders.new(built.segments, built.circles, built.bumps())
 
 	# Distance to the nearest barrier everywhere, for the marshal (on a thread).
 	field = LaneLine.new()
 	# Then the racing line, and the rubber it lays on the carpet.
 	field_thread = Thread.new()
-	field_thread.start(_build_field_and_line.bind(built, track_length, track_width))
+	field_thread.start(_build_field_and_line.bind(built, track_length, track_width, HallBuilder.carpet_area(track_length, track_width, track.get("hallMargins"), rostrum_side)))
 
 	var banner: String = track.name.strip_edges().to_upper() if track.name.strip_edges() != "" else "RC TRACK SIM"
 	var builder := HallBuilder.new()
-	builder.build(world, built, track_length, track_width, rostrum_side, banner)
+	builder.build(world, built, track_length, track_width, rostrum_side, banner, track.get("hallMargins"))
 	carpet_material = builder.carpet_material
 	placement = builder.rostrum
 	var hb: Dictionary = builder.bounds
@@ -1499,9 +1500,9 @@ func _build_world(track: Dictionary) -> void:
 	probe = ReflectionProbe.new()
 	var hall_w: float = hb.maxX - hb.minX
 	var hall_d: float = hb.maxZ - hb.minZ
-	probe.size = Vector3(hall_w, HallBuilder.HALL_HEIGHT, hall_d)
-	probe.position = Vector3((hb.minX + hb.maxX) / 2, HallBuilder.HALL_HEIGHT / 2, (hb.minZ + hb.maxZ) / 2)
-	probe.origin_offset = Vector3(0, 1.2 - HallBuilder.HALL_HEIGHT / 2, 0)
+	probe.size = Vector3(hall_w, hb.height, hall_d)
+	probe.position = Vector3((hb.minX + hb.maxX) / 2, hb.height / 2, (hb.minZ + hb.maxZ) / 2)
+	probe.origin_offset = Vector3(0, 1.2 - hb.height / 2, 0)
 	probe.box_projection = true
 	probe.interior = true
 	probe.intensity = 1.3
@@ -1516,15 +1517,28 @@ func _build_world(track: Dictionary) -> void:
 	# the rostrum, angled to face the drivers (as in the web sim).
 	board = TimingBoard.new()
 	world.add_child(board)
-	board.build(track.name.strip_edges() if track.name.strip_edges() != "" else "RC Track Sim")
+	# Where the gap there is too small for it to stand in, or has pit tables,
+	# it hangs on the wall above the cars instead.
+	var gap: Dictionary = builder.margins[TrackGeometry.RIGHT_OF[rostrum_side]]
+	var on_wall: bool = gap.gap < 2.6 or gap.pitTables
+	board.build(track.name.strip_edges() if track.name.strip_edges() != "" else "RC Track Sim", not on_wall)
 	var fwd := Vector2(cos(placement.facing), sin(placement.facing))
 	var side := Vector2(-fwd.y, fwd.x)
 	var half_right := (absf(side.x) * track_length + absf(side.y) * track_width) / 2.0
 	var half_fwd := (absf(fwd.x) * track_length + absf(fwd.y) * track_width) / 2.0
-	var bx := track_length / 2.0 + side.x * (half_right + 1.2) - fwd.x * half_fwd * 0.4
-	var bz := track_width / 2.0 + side.y * (half_right + 1.2) - fwd.y * half_fwd * 0.4
-	board.position = Vector3(bx, 0, bz)
-	board.rotation.y = atan2(placement.x - bx, placement.y - bz)
+	# On the wall, one edge touches it and the other swings out towards them.
+	var board_scale := clampf(half_right / 3.0, 0.4, 1.0) if on_wall else 1.0
+	var out: float = gap.gap + HallMargins.WALL_DEPTH - 1.05 * board_scale if on_wall else 1.2
+	var bx := track_length / 2.0 + side.x * (half_right + out) - fwd.x * half_fwd * 0.4
+	var bz := track_width / 2.0 + side.y * (half_right + out) - fwd.y * half_fwd * 0.4
+	board.position = Vector3(bx, 2.24 - 1.24 * board_scale if on_wall else 0.0, bz)
+	board.rotation.y = atan2(-side.x, -side.y) + deg_to_rad(48.0) if on_wall else atan2(placement.x - bx, placement.y - bz)
+	board.scale = Vector3.ONE * board_scale
+	if on_wall:
+		# Over the track: no shadow on it, and out of the top-down camera's way.
+		for mi: GeometryInstance3D in board.find_children("*", "GeometryInstance3D", true, false):
+			mi.layers = HallBuilder.ROOF_LAYER
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	# Soft contact shadows on the floor and carpet from everything standing
 	# on them, baked on the GPU over the next few dozen frames.
@@ -1697,7 +1711,7 @@ func _set_outdoor_look(on: bool) -> void:
 
 ## On the field thread: the marshal's distance field, then (with a start
 ## line) the racing line and the carpet rubber along it.
-func _build_field_and_line(b, length: float, width: float) -> void:
+func _build_field_and_line(b, length: float, width: float, carpet: Rect2) -> void:
 	field.build(b.segments, b.circles, length, width)
 	if not b.has_start_line:
 		return
@@ -1705,7 +1719,7 @@ func _build_field_and_line(b, length: float, width: float) -> void:
 	line.build(field, b)
 	ai_line = line
 	ai_line_built = b
-	_wear_image = CarpetWear.bake(line, HallBuilder.carpet_area(length, width))
+	_wear_image = CarpetWear.bake(line, carpet)
 
 
 func _join_field_thread() -> void:
@@ -1714,7 +1728,7 @@ func _join_field_thread() -> void:
 	field_thread = null
 	if _wear_image != null and carpet_material != null:
 		carpet_material.set_shader_parameter("groove_tex", ImageTexture.create_from_image(_wear_image))
-		carpet_material.set_shader_parameter("groove_rect", _rect_vec(HallBuilder.carpet_area(track_length, track_width)))
+		carpet_material.set_shader_parameter("groove_rect", _rect_vec(HallBuilder.carpet_area(track_length, track_width, current_track.get("hallMargins"), rostrum_side)))
 		carpet_material.set_shader_parameter("groove_strength", 1.0)
 	_wear_image = null
 
@@ -2652,6 +2666,7 @@ static func _room_track(t: Dictionary) -> Dictionary:
 		"trackLength": float(t.trackLength),
 		"trackWidth": float(t.trackWidth),
 		"rostrum": t.rostrum,
+		"hallMargins": t.get("hallMargins"),
 		"directionArrow": {"x": float(arrow.x), "y": float(arrow.y), "rotation": float(arrow.rotation)} if arrow is Dictionary else null,
 		"pieces": pieces,
 	}

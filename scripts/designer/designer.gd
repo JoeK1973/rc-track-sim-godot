@@ -14,6 +14,8 @@ signal request(what: String, arg)
 const DesignModel = preload("res://scripts/designer/design_model.gd")
 const DesignCanvas = preload("res://scripts/designer/design_canvas.gd")
 const DesignStore = preload("res://scripts/designer/design_store.gd")
+const HallPlan = preload("res://scripts/designer/hall_plan.gd")
+const HallMargins = preload("res://scripts/hall_margins.gd")
 const PdfExport = preload("res://scripts/designer/pdf_export.gd")
 const TrackLoader = preload("res://scripts/track_loader.gd")
 const UiStyle = preload("res://scripts/ui_style.gd")
@@ -69,6 +71,9 @@ var _settings: PanelContainer
 var _length: SpinBox
 var _width: SpinBox
 var _rostrum_buttons := {}
+var _margin_rows := {} # side: {on: CheckBox, gap: SpinBox, tables: CheckBox}
+var _margin_note: Label
+var _hall_plan: HallPlan
 var _sets: OptionButton
 var _set_note: Label
 var _palette: VBoxContainer
@@ -190,7 +195,7 @@ func _build_toolbar(root: VBoxContainer) -> void:
 	_copy = _button("Make a copy", make_copy, bar, "Copy this public track to your account to edit it")
 	_comments_button = _button("Comments", _show_comments, bar, "Comments on this public track")
 	_pdf = _button("Export PDF", _export_pdf, bar, "Export the track layout as a PDF")
-	_button("Settings", func() -> void: _settings.visible = not _settings.visible, bar, "Track size and rostrum").icon = UiStyle.icon("settings")
+	_button("Settings", func() -> void: _settings.visible = not _settings.visible, bar, "Track size, rostrum and the gaps to the walls").icon = UiStyle.icon("settings")
 	_drive = UiStyle.primary(_button("Drive track", _drive_pressed, bar, "Drive this layout"), "player-play")
 	_button("Main menu", func() -> void: _confirm_discard(func() -> void: request.emit("close", null)), bar).icon = UiStyle.icon("arrow-left")
 
@@ -205,7 +210,7 @@ func _build_settings(root: VBoxContainer) -> void:
 	rows.add_child(row)
 	var info := VBoxContainer.new()
 	info.add_child(_label("Track settings", 20, Color.WHITE))
-	info.add_child(_label("The physical size of the racing area and where the rostrum is.", 14, DIM))
+	info.add_child(_label("The size of the racing area, and the hall round it.", 14, DIM))
 	row.add_child(info)
 	_length = _spin("Track length", row)
 	_width = _spin("Track width", row)
@@ -229,15 +234,14 @@ func _build_settings(root: VBoxContainer) -> void:
 		b.toggle_mode = true
 		_rostrum_buttons[pos] = b
 	row.add_child(ros)
+	_visibility_box = VBoxContainer.new()
+	row.add_child(_visibility_box)
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(gap)
 	var close := _button("×", func() -> void: _settings.visible = false, row, "Close settings")
 	close.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	var row2 := HBoxContainer.new()
-	row2.add_theme_constant_override("separation", 30)
-	rows.add_child(row2)
-	_visibility_box = VBoxContainer.new()
+	var row2 := _build_margins(rows)
 	_visibility_box.add_child(_label("Who can view this track?", 14, DIM))
 	var vis := HBoxContainer.new()
 	_visibility_box.add_child(vis)
@@ -249,9 +253,8 @@ func _build_settings(root: VBoxContainer) -> void:
 			_mark_dirty(), vis)
 		b.toggle_mode = true
 		_visibility_buttons[v] = b
-	var help := _label("Public tracks can be viewed by other signed-in users. Private tracks are only available to you.", 13, DIM)
-	_visibility_box.add_child(help)
-	row2.add_child(_visibility_box)
+	_visibility_buttons.private.tooltip_text = "Only you can see this track"
+	_visibility_buttons.public.tooltip_text = "Other signed-in users can see this track"
 	_club_box = VBoxContainer.new()
 	_club_box.add_child(_label("Club publishing", 14, DIM))
 	var club_row := HBoxContainer.new()
@@ -272,8 +275,98 @@ func _build_settings(root: VBoxContainer) -> void:
 	_official_check.focus_mode = Control.FOCUS_NONE
 	_official_check.toggled.connect(func(on: bool) -> void: _set_official(on))
 	club_row.add_child(_official_check)
-	_club_box.add_child(_label("Making a track official automatically makes it public. Club Reps can only publish for their assigned club.", 13, DIM))
+	var club_help := _label("Making a track official automatically makes it public. Club Reps can only publish for their assigned club.", 13, DIM)
+	club_help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	club_help.custom_minimum_size = Vector2(300, 0)
+	_club_box.add_child(club_help)
 	row2.add_child(_club_box)
+
+
+## Margins: a gap between the track and the wall on each side, how big, and
+## whether it has pit tables; with a plan of the hall they make. Returns the
+## row they are in. Kept low, to leave room for the track area.
+func _build_margins(rows: VBoxContainer) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 24)
+	rows.add_child(row)
+	var box := VBoxContainer.new()
+	row.add_child(box)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 14)
+	head.add_child(_label("Margins between the track and the walls", 14, DIM))
+	_margin_note = _label("", 13, UiStyle.ACCENT)
+	head.add_child(_margin_note)
+	box.add_child(head)
+	var sides := HBoxContainer.new()
+	sides.add_theme_constant_override("separation", 20)
+	box.add_child(sides)
+	for side: String in HallMargins.SIDES:
+		var on := CheckBox.new()
+		on.text = side.capitalize()
+		on.tooltip_text = "Is there a gap between the track and the wall on this side?"
+		on.custom_minimum_size = Vector2(98, 0)
+		var gap := SpinBox.new()
+		gap.min_value = 0.0
+		gap.max_value = HallMargins.MAX_GAP
+		gap.step = 0.05
+		gap.custom_arrow_step = 0.1
+		gap.suffix = "m"
+		gap.custom_minimum_size = Vector2(110, 0)
+		gap.get_line_edit().add_theme_font_size_override("font_size", 16)
+		var tables := CheckBox.new()
+		tables.text = "Pit tables"
+		tables.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		tables.tooltip_text = "Pit tables need a gap of %s m or more" % HallMargins.TABLE_ROOM
+		for c: CheckBox in [on, tables]:
+			c.add_theme_font_size_override("font_size", 15)
+			c.focus_mode = Control.FOCUS_NONE
+		on.toggled.connect(func(yes: bool) -> void: _set_margin(side, 1.0 if yes else 0.0, yes and tables.button_pressed))
+		gap.value_changed.connect(func(v: float) -> void: _set_margin(side, v, tables.button_pressed))
+		tables.toggled.connect(func(yes: bool) -> void: _set_margin(side, gap.value, yes))
+		var cell := VBoxContainer.new()
+		var line := HBoxContainer.new()
+		line.add_child(on)
+		line.add_child(gap)
+		cell.add_child(line)
+		cell.add_child(tables)
+		sides.add_child(cell)
+		_margin_rows[side] = {"on": on, "gap": gap, "tables": tables}
+	_hall_plan = HallPlan.new()
+	_hall_plan.model = model
+	_hall_plan.custom_minimum_size = Vector2(190, 105)
+	_hall_plan.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(_hall_plan)
+	return row
+
+
+func _set_margin(side: String, gap: float, tables: bool) -> void:
+	model.set_margin(side, gap, tables)
+	_mark_dirty()
+
+
+func _refresh_margins() -> void:
+	var m: Dictionary = model.hall_margins if model.hall_margins != null else HallMargins.standard(model.rostrum)
+	var real := HallMargins.effective(m, model.rostrum)
+	var notes: Array[String] = []
+	var tight := false
+	for side: String in _margin_rows:
+		var r: Dictionary = _margin_rows[side]
+		var gap: float = m[side].gap
+		r.on.set_pressed_no_signal(gap > 0.0)
+		r.gap.set_value_no_signal(gap)
+		r.tables.set_pressed_no_signal(m[side].pitTables)
+		r.on.disabled = read_only
+		r.gap.editable = not read_only and gap > 0.0
+		var fits: bool = real[side].gap >= HallMargins.TABLE_ROOM - 0.001
+		r.tables.disabled = read_only or (not fits and not m[side].pitTables)
+		if side == model.rostrum and gap < HallMargins.ROSTRUM_ROOM:
+			notes.append("%s: just enough room is left for the rostrum (%s m)." % [side.capitalize(), HallMargins.ROSTRUM_ROOM])
+		elif not fits and (gap > 0.0 or m[side].pitTables):
+			tight = true
+	if tight:
+		notes.append("Pit tables need a gap of %s m or more." % HallMargins.TABLE_ROOM)
+	_margin_note.text = "  ".join(notes)
+	_hall_plan.queue_redraw()
 
 
 func _spin(caption: String, parent: Control) -> SpinBox:
@@ -534,7 +627,7 @@ func _confirm_discard(then: Callable) -> void:
 
 
 func new_design() -> void:
-	model.load_dict({"trackLength": 12, "trackWidth": 8, "rostrum": "bottom", "placedPieces": []})
+	model.load_dict({"trackLength": 12, "trackWidth": 8, "rostrum": "bottom", "placedPieces": [], "hallMargins": HallMargins.none()})
 	model.local_id = ""
 	model.website_id = ""
 	read_only = false
@@ -1358,6 +1451,7 @@ func _refresh_all() -> void:
 	for pos in _rostrum_buttons:
 		_rostrum_buttons[pos].set_pressed_no_signal(model.rostrum == pos)
 		_rostrum_buttons[pos].disabled = read_only
+	_refresh_margins()
 	_length.editable = not read_only
 	_width.editable = not read_only
 	_name.editable = not read_only

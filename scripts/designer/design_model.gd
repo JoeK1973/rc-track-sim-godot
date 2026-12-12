@@ -10,6 +10,8 @@ extends RefCounted
 
 signal changed
 
+const HallMargins = preload("res://scripts/hall_margins.gd")
+
 const MARKER_DIAMETER := 0.3
 const MARKER_RADIUS := MARKER_DIAMETER / 2.0
 const CONNECTION_TOLERANCE := 0.35
@@ -23,6 +25,9 @@ var name := ""
 var track_length := 12.0
 var track_width := 8.0
 var rostrum := "bottom"
+## The gaps between the track and the hall's walls (see HallMargins), or null
+## for a track that has never had any set.
+var hall_margins = null
 var direction_arrow = null # {x, y, rotation} or null
 var pieces: Array = []
 var measurements: Array = [] # {start: Vector2 m, end: Vector2 m, distance}
@@ -707,6 +712,14 @@ func delete_measurement(i: int) -> void:
 	touch()
 
 
+## Sets a side's gap (metres, 0 for none) and whether it has pit tables.
+func set_margin(side: String, gap: float, pit_tables: bool) -> void:
+	if hall_margins == null:
+		hall_margins = HallMargins.standard(rostrum)
+	hall_margins[side] = {"gap": clampf(gap, 0.0, HallMargins.MAX_GAP), "pitTables": pit_tables}
+	touch()
+
+
 # --- Saving ------------------------------------------------------------------------------
 
 ## The website's trackDesigns shape (also what the drive and track files read).
@@ -724,6 +737,8 @@ func to_dict() -> Dictionary:
 		"measurements": ms,
 		"directionArrow": direction_arrow.duplicate() if direction_arrow is Dictionary else null,
 	}
+	if hall_margins != null:
+		out["hallMargins"] = hall_margins.duplicate(true)
 	if website_id != "":
 		out["copiedFrom"] = website_id
 	return out
@@ -737,6 +752,7 @@ func load_dict(d: Dictionary) -> void:
 	rostrum = str(d.get("rostrum", "bottom"))
 	if rostrum not in ["top", "bottom", "left", "right"]:
 		rostrum = "bottom"
+	hall_margins = HallMargins.normalise(d.get("hallMargins"))
 	track_set_id = str(d.get("trackSetId", "")) if d.get("trackSetId") != null else ""
 	var arrow = d.get("directionArrow")
 	direction_arrow = null

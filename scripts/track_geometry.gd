@@ -10,10 +10,15 @@
 ##   segments: [ax, ay, bx, by, r, ...]   circles: [cx, cy, r, ...]
 extends RefCounted
 
+const HallMargins = preload("res://scripts/hall_margins.gd")
+
 const PIPE_RADIUS := 0.033
 const OVAL_LOOP_RADIUS := 0.075
 const MARKER_RADIUS := 0.15
 const FENCE_OFFSET := 0.25
+const FENCE_RADIUS := 0.05
+## Which side of the track is on the right of drivers on a rostrum there.
+const RIGHT_OF := {"top": "left", "bottom": "right", "left": "bottom", "right": "top"}
 
 
 class Built:
@@ -113,7 +118,8 @@ static func raycast(ox: float, oy: float, dx: float, dy: float, max_distance: fl
 	return max_distance
 
 
-static func build_track(pieces: Array, track_length: float, track_width: float, direction_arrow) -> Built:
+## margins: the track's hallMargins (see hall_margins.gd), or null.
+static func build_track(pieces: Array, track_length: float, track_width: float, direction_arrow, margins = null, rostrum := "bottom") -> Built:
 	var built := Built.new()
 	var segments := PackedFloat64Array()
 	var circles := PackedFloat64Array()
@@ -145,18 +151,23 @@ static func build_track(pieces: Array, track_length: float, track_width: float, 
 			# The oval/hairpin loop sits around the "end" endpoint.
 			circles.append_array(PackedFloat64Array([bx, by, OVAL_LOOP_RADIUS + PIPE_RADIUS]))
 
-	# Perimeter fence just outside the track area.
-	var o := FENCE_OFFSET
+	# Perimeter fence just outside the track area, or the hall's wall where
+	# that is closer.
+	var m := HallMargins.effective(margins, rostrum)
+	var top := -minf(FENCE_OFFSET, m.top.gap + FENCE_RADIUS)
+	var left_side := -minf(FENCE_OFFSET, m.left.gap + FENCE_RADIUS)
+	var right_side := track_length + minf(FENCE_OFFSET, m.right.gap + FENCE_RADIUS)
+	var bottom := track_width + minf(FENCE_OFFSET, m.bottom.gap + FENCE_RADIUS)
 	var corners := [
-		[-o, -o],
-		[track_length + o, -o],
-		[track_length + o, track_width + o],
-		[-o, track_width + o],
+		[left_side, top],
+		[right_side, top],
+		[right_side, bottom],
+		[left_side, bottom],
 	]
 	for i in 4:
 		var p: Array = corners[i]
 		var q: Array = corners[(i + 1) % 4]
-		segments.append_array(PackedFloat64Array([p[0], p[1], q[0], q[1], 0.05]))
+		segments.append_array(PackedFloat64Array([p[0], p[1], q[0], q[1], FENCE_RADIUS]))
 
 	if direction_arrow != null and direction_arrow is Dictionary:
 		var centre_x := float(direction_arrow.get("x", 50.0)) / 100.0 * track_length
@@ -221,14 +232,30 @@ static func build_track(pieces: Array, track_length: float, track_width: float, 
 
 
 ## Where the rostrum (driver stand) sits, in track metres.
-static func rostrum_placement(side: String, track_length: float, track_width: float) -> Dictionary:
-	var offset := 1.3
+## With little room behind it, it moves up to the track.
+static func rostrum_placement(side: String, track_length: float, track_width: float, margins = null) -> Dictionary:
+	var m := HallMargins.effective(margins, side)
+	var offset := minf(1.3, m[side].gap - 0.685)
+	var across := track_width if side in ["left", "right"] else track_length
+	var span := minf(6.0, across * 0.6)
+	var shift := 0.0
+	if margins != null:
+		# The steps are at the drivers' right-hand end. Where the walls leave no
+		# room for them the rostrum moves over, then gets shorter.
+		const STEPS := 1.25
+		var right: float = across / 2.0 + m[RIGHT_OF[side]].gap
+		var left: float = across / 2.0 + m[HallMargins.OPPOSITE[RIGHT_OF[side]]].gap
+		var narrow := maxf(0.0, HallMargins.MIN_HALL - left - right) / 2.0
+		left += narrow
+		right += narrow
+		span = maxf(1.5, minf(span, left + right - STEPS - 0.1))
+		shift = maxf(0.0, span / 2.0 + STEPS - right)
 	match side:
 		"top":
-			return {"x": track_length / 2.0, "y": -offset, "facing": PI / 2.0, "span": minf(6.0, track_length * 0.6)}
+			return {"x": track_length / 2.0 + shift, "y": -offset, "facing": PI / 2.0, "span": span}
 		"left":
-			return {"x": -offset, "y": track_width / 2.0, "facing": 0.0, "span": minf(6.0, track_width * 0.6)}
+			return {"x": -offset, "y": track_width / 2.0 - shift, "facing": 0.0, "span": span}
 		"right":
-			return {"x": track_length + offset, "y": track_width / 2.0, "facing": PI, "span": minf(6.0, track_width * 0.6)}
+			return {"x": track_length + offset, "y": track_width / 2.0 + shift, "facing": PI, "span": span}
 		_:
-			return {"x": track_length / 2.0, "y": track_width + offset, "facing": -PI / 2.0, "span": minf(6.0, track_length * 0.6)}
+			return {"x": track_length / 2.0 - shift, "y": track_width + offset, "facing": -PI / 2.0, "span": span}

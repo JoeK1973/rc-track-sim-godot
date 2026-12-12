@@ -1,53 +1,121 @@
-// Painted blockwork for the hall walls: the photo blocks, broken up so they
-// don't look printed. Large soft patches where the paint has aged unevenly,
-// grime and scuffs along the bottom, faint streaks under the roof, and a
-// harder-wearing painted band round the lower wall, as many sports halls
-// have. Variation is in world space, so no two walls match.
+// The club hall's blockwork, worked out from the wall's own measurements (UV is
+// metres along and up the wall), so blocks are the same real size on a hall of
+// any size: big tan and brown blocks with pale mortar, and a thin course of
+// light grey bricks at door-head height. Mortar lines fade out with distance
+// instead of shimmering.
+//
+// Vertex colour: r = a soldier-brick lintel instead of blocks, g = blocks
+// drilled for climbing holds, b = light from the lamp above. UV2.x tells the
+// walls apart.
 shader_type spatial;
 render_mode diffuse_burley, specular_schlick_ggx;
 
-uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D ao_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D macro_noise : hint_default_white, filter_linear_mipmap, repeat_enable;
-uniform vec2 uv_scale = vec2(1.0);
-uniform vec3 paint = vec3(1.3, 1.27, 1.2); // linear colour factor on the photo
-uniform vec3 band_paint = vec3(0.16, 0.25, 0.42); // linear colour of the band paint
-uniform float band_height = 1.2;
-uniform float wall_height = 7.5;
+uniform sampler2D macro_noise : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec2 block = vec2(0.45, 0.225);
+uniform float band_bottom = 2.025;
+uniform float band_height = 0.075;
+uniform float eaves = 6.4;
 
-varying vec3 world;
+varying flat float wall_id;
+varying vec4 tint;
+varying vec3 right_dir;
 
 void vertex() {
-	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wall_id = UV2.x;
+	tint = COLOR;
+	// Along the wall, for tilting the normal at the block edges.
+	right_dir = cross(vec3(0.0, 1.0, 0.0), (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+
+float hash(vec2 p) {
+	vec3 q = fract(vec3(p.xyx) * 0.1031);
+	q += dot(q, q.yzx + 33.33);
+	return fract((q.x + q.y) * q.z);
+}
+
+// How much of a pixel (w wide, centred on x) the joint at each whole number
+// covers; half is half the joint's width. All in block units.
+float joint(float x, float w, float half_width) {
+	float d = abs(fract(x + 0.5) - 0.5);
+	return clamp((half_width - d) / w + 0.5, 0.0, 1.0) * min(1.0, 2.0 * half_width / w);
 }
 
 void fragment() {
-	vec2 uv = UV * uv_scale;
-	vec3 photo = texture(albedo_tex, uv).rgb * texture(ao_tex, uv).r;
-	// Along the wall (each wall runs along x or z) and up it, in metres.
-	vec2 p = vec2(world.x + world.z, world.y);
+	vec2 p = UV;
+	float above = step(band_bottom + band_height, p.y);
+	float in_band = step(band_bottom, p.y) * (1.0 - above) * (1.0 - step(0.5, tint.r));
+	float lintel = step(0.5, tint.r);
 
-	float big = texture(macro_noise, p / 9.0).r;
-	float mid = texture(macro_noise, p / 2.3 + vec2(0.37, 0.71)).r;
-	float stain = smoothstep(0.2, 0.85, big * 0.65 + mid * 0.35);
+	// Courses are counted from the floor, and again from the top of the band.
+	vec2 size = block;
+	vec2 q = vec2(p.x, p.y - above * (band_bottom + band_height));
+	if (in_band > 0.5) {
+		size = vec2(0.225, band_height);
+		q.y = p.y - band_bottom;
+	} else if (lintel > 0.5) {
+		size = vec2(0.075, 0.225);
+	}
+	vec2 g = q / size;
+	float row = floor(g.y);
+	// Running bond; a lintel's bricks stand side by side.
+	g.x += (1.0 - lintel) * (mod(row + above, 2.0) * 0.5 + in_band * 0.25);
+	vec2 id = vec2(floor(g.x), row + above * 40.0 + in_band * 90.0 + wall_id * 131.0);
 
-	// The lower band, with a soft-edged line where the two paints meet. Its
-	// colour takes the blocks' light and shade, not their beige.
-	float band = 1.0 - smoothstep(band_height - 0.004, band_height + 0.004, world.y);
-	float shade = dot(photo, vec3(0.3, 0.59, 0.11)) / max(0.05, dot(textureLod(albedo_tex, vec2(0.5), 12.0).rgb, vec3(0.3, 0.59, 0.11)));
-	vec3 albedo = mix(photo * paint, band_paint * shade, band) * mix(0.8, 1.05, stain);
+	vec2 w = max(fwidth(p) / size, vec2(1e-4));
+	// Slightly ragged joints.
+	float ragged = texture(macro_noise, p * 1.7 + wall_id * 0.3).r - 0.5;
+	vec2 half_joint = vec2(0.0075) * (1.0 + ragged * 0.9) / size;
+	float jx = joint(g.x, w.x, half_joint.x);
+	float jy = joint(g.y, w.y, half_joint.y);
+	float mortar = max(jx, jy);
 
-	// Grime and scuffs from feet, tables and boxes along the bottom.
+	// Each block its own shade, between warm tan and dark brown.
+	float h1 = hash(id);
+	float h2 = hash(id + 17.3);
+	float h3 = hash(id + 41.9);
+	float big = texture(macro_noise, p / 11.0 + wall_id * 0.37).r;
+	float mid = texture(macro_noise, p / 1.3 + vec2(0.37, 0.71) + h1).r;
+	float grain = texture(macro_noise, p * 2.9 + h2).r;
+	vec3 tan_block = vec3(0.425, 0.312, 0.178);
+	vec3 brown_block = vec3(0.232, 0.160, 0.095);
+	vec3 olive_block = vec3(0.275, 0.212, 0.112);
+	vec3 base = mix(brown_block, tan_block, clamp(h1 * 0.75 + (big - 0.5) * 0.9 + 0.08, 0.0, 1.0));
+	base = mix(base, olive_block, h2 * 0.5);
+	base = mix(base, vec3(0.330, 0.195, 0.120), step(0.965, h3) * 0.5); // the odd reddish one
+	vec3 grey = mix(vec3(0.38, 0.355, 0.33), vec3(0.52, 0.495, 0.465), h1);
+	base = mix(base, grey, max(in_band, lintel));
+	// Darker towards the edges of a block, mottled in the middle.
+	vec2 e = abs(fract(g) - 0.5) * 2.0;
+	float face = 1.0 - 0.16 * smoothstep(0.55, 1.0, max(e.x, e.y)) * (1.0 - smoothstep(0.1, 0.5, w.x));
+	base *= face * (0.84 + 0.22 * mid + 0.16 * (grain - 0.5));
+	// Holes for climbing holds, one in the middle of each block.
+	vec2 centre = (fract(g) - 0.5) * size;
+	float hole = (1.0 - smoothstep(0.004, 0.008 + fwidth(p.x), length(centre))) * tint.g * (1.0 - lintel) * (1.0 - in_band);
+	base *= 1.0 - 0.6 * hole * clamp(0.008 / fwidth(p.x), 0.0, 1.0);
+
+	vec3 mortar_colour = vec3(0.62, 0.55, 0.43) * (0.85 + 0.3 * grain);
+	vec3 albedo = mix(base, mortar_colour, mortar);
+
+	// Grime and scuffs along the bottom; brighter where the lamps catch the
+	// top of the wall beside each column.
 	float scuff = texture(macro_noise, vec2(p.x / 0.9, p.y / 0.25) + vec2(0.13, 0.4)).r;
-	float low = (1.0 - smoothstep(0.0, 0.7, world.y)) * smoothstep(0.35, 0.75, scuff);
-	albedo *= 1.0 - 0.22 * low;
-	// Faint streaks running down from the roof.
-	float streak = texture(macro_noise, vec2(p.x / 0.6, p.y / 14.0) + vec2(0.6, 0.2)).r;
-	albedo *= 1.0 - 0.1 * smoothstep(0.55, 0.85, streak) * smoothstep(wall_height * 0.45, wall_height, world.y);
+	albedo *= 1.0 - 0.2 * (1.0 - smoothstep(0.0, 0.8, p.y)) * smoothstep(0.35, 0.75, scuff);
+	float lamp = tint.b * tint.b * smoothstep(2.0, eaves - 0.6, p.y);
+	albedo *= mix(0.94, 1.0, smoothstep(0.0, 4.0, p.y)) + 0.7 * lamp;
 	ALBEDO = albedo;
 
-	NORMAL_MAP = texture(normal_tex, uv).rgb;
-	// Eggshell paint on the band, flat emulsion above; scuffs are shinier.
-	ROUGHNESS = mix(0.86, 0.62, band) - 0.08 * low + (mid - 0.5) * 0.06;
+	// Joints are raked back a little: tilt the normal at the block edges.
+	float near = 1.0 - smoothstep(0.05, 0.3, w.y);
+	vec2 tilt = vec2(0.0);
+	if (near > 0.0) {
+		vec2 c = fract(g) - 0.5;
+		vec2 to_edge = (0.5 - abs(c)) * size;
+		vec2 lip = smoothstep(vec2(0.016), vec2(0.008), to_edge) * smoothstep(vec2(0.003), vec2(0.008), to_edge);
+		tilt = sign(c) * lip * 0.5 * near;
+	}
+	vec3 right_vs = (VIEW_MATRIX * vec4(right_dir, 0.0)).xyz;
+	vec3 up_vs = (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
+	NORMAL = normalize(NORMAL + right_vs * tilt.x + up_vs * tilt.y);
+	ROUGHNESS = 0.92;
+	SPECULAR = 0.3;
 }

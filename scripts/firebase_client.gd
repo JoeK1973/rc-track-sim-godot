@@ -174,7 +174,7 @@ func cancel_google() -> void:
 ## Returns "" on success, or a message to show.
 func sign_in_with_google() -> String:
 	if not google_ready():
-		return "Google sign-in isn't set up yet (data/google_oauth.json: see the README)."
+		return "Google sign-in isn't set up yet (data/google_oauth.json is missing: see data/google_oauth.example.json)."
 	_google_cancel = false
 	# A one-off local address for Google to send the result to.
 	var server := TCPServer.new()

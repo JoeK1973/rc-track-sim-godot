@@ -284,14 +284,14 @@ func set_livery(id: String) -> void:
 		return
 	if Liveries.is_custom(livery):
 		# The player's own design: only the touring car has its layout.
-		var custom := Liveries.texture(livery) if _touring else null
+		var custom := Liveries.texture(livery, Liveries.MAX_SIZE if hi_detail else Liveries.TRACK_SIZE) if _touring else null
 		if custom != null:
 			_body_material.albedo_texture = custom
 			_body_material.metallic = 0.05
 			return
 		livery = "blaze"
 	if _touring:
-		var tex: Texture2D = _touring_blaze if livery == "blaze" else Assets.texture("res://assets/textures/livery/touring_%s.jpg" % livery)
+		var tex: Texture2D = Assets.texture("res://assets/textures/livery/touring_%s.jpg" % livery)
 		_body_material.albedo_texture = tex if tex != null else _touring_blaze
 		_body_material.metallic = 0.55 if livery == "silver" else 0.05
 		return

@@ -256,7 +256,7 @@ func _show(id: String) -> void:
 		_car.set_livery("blaze")
 		if _guide != null and _car._body_material != null:
 			_car._body_material.albedo_texture = _guide
-		_status.text = "The template guide on the car: each labelled view on the template is that side of the body."
+		_status.text = "The template guide on the car: each labelled panel on the template is that part of the body."
 	else:
 		_car.set_livery(id)
 		if Liveries.is_custom(id) and _car.livery != id:

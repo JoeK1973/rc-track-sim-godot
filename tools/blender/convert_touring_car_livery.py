@@ -10,6 +10,10 @@
 #
 #   blender -b --factory-startup --python tools/blender/convert_touring_car_livery.py -- source.glb out_dir [--white]
 #
+# With --white the layout is a true unwrap instead, in panels like a full-size
+# racing sim's skin (each side, bonnet, roof, boot, bumpers, wing): see
+# tools/unwrap_shell.py, which needs a Python with numpy and scipy (--python=<exe>).
+#
 # --white converts the plain white shell (White TC.glb, the current car): its
 # shape is kept as Tripo made it; the windows become glass, the periscope on the
 # bonnet goes, and the stock liveries are the white paint in five colours.
@@ -30,9 +34,23 @@ args = sys.argv[sys.argv.index("--") + 1:]
 # kept just as Tripo made them; only the windows become glass (cut along their
 # outlines) and the periscope on the bonnet goes.
 WHITE = "--white" in args
+# --lo: the game model (white shell only): fewer faces, the same window
+# outlines, arches and layout as the detailed one, read from its shape.json.
+LO = "--lo" in args
+SHAPE = next((a[8:] for a in args if a.startswith("--shape=")), None)
+# --cache=<file.blend>: the imported, welded, decimated mesh is kept there (the
+# import takes minutes), and read back on the next run.
+CACHE = next((a[8:] for a in args if a.startswith("--cache=")), None)
+CACHED = bool(CACHE) and os.path.exists(CACHE)
+# --python=<exe>: a Python with numpy and scipy, for tools/unwrap_shell.py (the
+# white shell's livery sheet is a true unwrap, solved there).
+PYEXE = next((a[9:] for a in args if a.startswith("--python=")), os.environ.get("UNWRAP_PYTHON", "python"))
 args = [a for a in args if not a.startswith("--")]
 src, out = args[0], args[1]
 HI_FACES, LO_FACES = 1200000, 120000
+if WHITE:
+    HI_FACES, LO_FACES = 400000, 34000
+WHITE_ARCH_R = 0.0865 # Tripo units: the arches, cut round the axle (the tyre is ~0.076)
 TEX_HI, TEX_LO = 4096, 2048
 CAR_A, CAR_B = 0.13, 0.127
 # Tripo's tyres come out as cylinders this much bigger than the tyre (more
@@ -70,9 +88,13 @@ WIN_TOL = 0.0015
 WIN_EDGE = 0.003 # m: inside the outline this close to it, all glass
 os.makedirs(out + "/livery", exist_ok=True)
 os.makedirs(out + "/template", exist_ok=True)
+SHAPE = SHAPE or out + "/template/shape.json"
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.import_scene.gltf(filepath=src)
+if CACHED:
+    bpy.ops.wm.open_mainfile(filepath=CACHE)
+else:
+    bpy.ops.import_scene.gltf(filepath=src)
 obj = [o for o in bpy.context.scene.objects if o.type == "MESH"][0]
 for o in list(bpy.context.scene.objects):
     if o != obj:
@@ -105,10 +127,11 @@ img_normal = upstream_image(bsdf.inputs["Normal"])
 print("MAPS", img_base.name, img_rm.name, img_normal.name)
 
 # --- weld: Tripo splits every UV seam, which hides the tyres from the fit ------
-bpy.ops.object.mode_set(mode="EDIT")
-bpy.ops.mesh.select_all(action="SELECT")
-bpy.ops.mesh.remove_doubles(threshold=0.00005)
-bpy.ops.object.mode_set(mode="OBJECT")
+if not CACHED:
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.remove_doubles(threshold=0.00005)
+    bpy.ops.object.mode_set(mode="OBJECT")
 
 # --- find the wheels on the full mesh (Blender frame: front -Y, up +Z) ----------
 co = np.empty(len(obj.data.vertices) * 3)
@@ -132,7 +155,7 @@ for name, sx, yg in ([] if WHITE else [("FR", -1, -0.236), ("FL", 1, -0.236), ("
     outer = (sx * p[:, 0]).max()
     wheels[name] = dict(sx=sx, yc=yc, zc=zc, r=r, outer=outer)
     print("WHEEL", name, "y=%.4f z=%.4f r=%.4f" % (yc, zc, r))
-for name, sx, yg in (WHITE_WHEELS if WHITE else []):
+for name, sx, yg in (WHITE_WHEELS if WHITE and not CACHED else []):
     # The wheel's face (the outermost bit round its middle) gives the axle.
     yc, zc = yg, 0.077
     for _ in range(3):
@@ -159,7 +182,15 @@ def decimate(o, faces):
     bpy.ops.object.modifier_apply(modifier=mod.name)
     print("FACES", f0, "->", len(o.data.polygons))
 
-decimate(obj, HI_FACES)
+if CACHED:
+    wheels = json.load(open(CACHE + ".json"))
+    for name, w in wheels.items():
+        print("WHEEL", name, w)
+else:
+    decimate(obj, HI_FACES)
+    if CACHE:
+        json.dump(wheels, open(CACHE + ".json", "w"))
+        bpy.ops.wm.save_as_mainfile(filepath=CACHE, copy=True)
 
 # --- the white shell: the periscope off the bonnet, the bonnet filled smooth ------
 if WHITE:
@@ -179,12 +210,14 @@ if WHITE:
     junk = [f for f in bm.faces if any(rad(v) < pr_ and v.co.z > PERISCOPE_Z for v in f.verts)]
     bmesh.ops.delete(bm, geom=junk, context="FACES")
     bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
-    bnd = [e for e in bm.edges if e.is_boundary and all(rad(v) < pr_ + 0.006 and v.co.z > PERISCOPE_Z - 0.01 for v in e.verts)]
+    bnd = [e for e in bm.edges if e.is_boundary and all(rad(v) < pr_ + 0.015 and v.co.z > PERISCOPE_Z - 0.01 for v in e.verts)]
+    key_ = lambda v: (round(v.co.x, 6), round(v.co.y, 6), round(v.co.z, 6))
+    old_ = {key_(v) for v in bm.verts if rad(v) < pr_ + 0.03}
     new = bmesh.ops.holes_fill(bm, edges=bnd, sides=0)["faces"]
     print("PERISCOPE hole edges", len(bnd), "filled", len(new))
     tri = bmesh.ops.triangulate(bm, faces=new)["faces"]
     bmesh.ops.subdivide_edges(bm, edges=list({e for f in tri for e in f.edges}), cuts=3, use_grid_fill=True)
-    patch_v = [v for v in bm.verts if rad(v) < pr_ - 0.0003 and v.co.z > PERISCOPE_Z - 0.01]
+    patch_v = [v for v in bm.verts if rad(v) < pr_ + 0.02 and v.co.z > PERISCOPE_Z - 0.02 and key_(v) not in old_]
     for _ in range(10):
         bmesh.ops.smooth_laplacian_vert(bm, verts=patch_v, lambda_factor=0.5, lambda_border=0.0,
             use_x=True, use_y=True, use_z=False, preserve_volume=False)
@@ -203,11 +236,129 @@ if WHITE:
     print("PERISCOPE removed", len(junk), "faces; bonnet fit rms %.2f (Tripo mm)" % (np.sqrt((res_ ** 2).mean()) * 1000),
           "patch verts", len(patch_v))
 
+if WHITE and LO:
+    decimate(obj, LO_FACES)
+
+
+def cut_polyline(bm, cand, pts, plane_of, to2d, ok):
+    """Cuts the closed line pts (2D, as to2d sees the mesh) into the faces
+    cand, so the line becomes edges of the mesh. Faces made by the cuts are
+    cut too."""
+    cell = 0.004
+    def bbox(f):
+        q = [to2d(v.co) for v in f.verts]
+        us = [a for a, _ in q]; vs = [b for _, b in q]
+        return min(us), max(us), min(vs), max(vs)
+    grid = {}
+    def add(f):
+        b = bbox(f)
+        for i in range(int(b[0] // cell), int(b[1] // cell) + 1):
+            for j in range(int(b[2] // cell), int(b[3] // cell) + 1):
+                grid.setdefault((i, j), set()).add(f)
+    for f in cand:
+        add(f)
+    n = len(pts); ncut = 0
+    for k in range(n):
+        p, q = pts[k], pts[(k + 1) % n]
+        u0, u1 = min(p[0], q[0]) - 1e-4, max(p[0], q[0]) + 1e-4
+        v0, v1 = min(p[1], q[1]) - 1e-4, max(p[1], q[1]) + 1e-4
+        near = set()
+        for i in range(int(u0 // cell), int(u1 // cell) + 1):
+            for j in range(int(v0 // cell), int(v1 // cell) + 1):
+                near |= grid.get((i, j), set())
+        faces = []
+        for f in near:
+            if not f.is_valid or not ok(f):
+                continue
+            b = bbox(f)
+            if b[0] <= u1 and b[1] >= u0 and b[2] <= v1 and b[3] >= v0:
+                faces.append(f)
+        if not faces:
+            continue
+        co_, no_ = plane_of(p, q)
+        if no_.length < 1e-9:
+            continue
+        no_ = no_.normalized()
+        geom = list({e for f in faces for e in f.edges}) + faces + list({v for f in faces for v in f.verts})
+        res = bmesh.ops.bisect_plane(bm, geom=geom, plane_co=co_, plane_no=no_, dist=0.000005)
+        for e in res["geom_cut"]:
+            if isinstance(e, bmesh.types.BMEdge):
+                for f in e.link_faces:
+                    add(f)
+        ncut += len(faces)
+    return ncut
+
+
+def arch_cut(bm, liner, name, sx, yc, zc, outer):
+    """A wheel arch as on a real shell: a circle round the axle, cut clean
+    through the body's side. Behind it, a plain dark well."""
+    N = 240; Rc = WHITE_ARCH_R
+    ang = np.arange(N) * 2 * np.pi / N
+    pts = np.stack([yc + Rc * np.cos(ang), zc + Rc * np.sin(ang)], 1)
+    inx = lambda c: outer - 0.09 < sx * c.x < outer + 0.012
+    m = 0.03 if LO else 0.008
+    cand = set()
+    for f in bm.faces:
+        c = f.calc_center_median()
+        if inx(c) and abs(math.hypot(c.y - yc, c.z - zc) - Rc) < m:
+            cand.add(f)
+    ncut = cut_polyline(bm, cand, pts,
+        lambda p, q: (Vector((0, p[0], p[1])), Vector((0, -(q[1] - p[1]), q[0] - p[0]))),
+        lambda co: (co.y, co.z), lambda f: inx(f.calc_center_median()))
+    def inside(c):
+        a = math.atan2(c.z - zc, c.y - yc) % (2 * math.pi)
+        k = int(a / (2 * math.pi / N)) % N
+        p, q = pts[k], pts[(k + 1) % N]
+        return (q[0] - p[0]) * (c.z - p[1]) - (q[1] - p[1]) * (c.y - p[0]) > 0
+    junk = []
+    for f in bm.faces:
+        c = f.calc_center_median()
+        if inx(c) and inside(c):
+            junk.append(f)
+    bmesh.ops.delete(bm, geom=junk, context="FACES")
+    rin = Rc * math.cos(math.pi / N)
+    rad = lambda v: math.hypot(v.co.y - yc, v.co.z - zc)
+    bnd = [e for e in bm.edges if e.is_boundary and all(inx(v.co) and rad(v) < Rc + 0.01 for v in e.verts)]
+    rr_ = np.array([rad(v) for e in bnd for v in e.verts]) if bnd else np.zeros(1)
+    print("ARCH", name, "open edges near", len(bnd), "radius min %.5f max %.5f, on the circle %d" % (
+        rr_.min(), rr_.max(), int(((rr_ > rin - 3e-5) & (rr_ < Rc + 3e-5)).sum() // 2)))
+    edges = [e for e in bm.edges if e.is_boundary
+             and all(rin - 3e-5 < rad(v) < Rc + 3e-5 and outer - 0.085 < sx * v.co.x < outer + 0.012 for v in e.verts)]
+    for e in edges:
+        e.smooth = False
+    res = bmesh.ops.extrude_edge_only(bm, edges=edges)
+    nv = [g for g in res["geom"] if isinstance(g, bmesh.types.BMVert)]
+    ne = [g for g in res["geom"] if isinstance(g, bmesh.types.BMEdge) and all(v in set(nv) for v in g.verts)]
+    xe = sx * (outer - 0.09)
+    for v in nv:
+        v.co.x = xe
+    tube = {f for v in nv for f in v.link_faces}
+    cv = bm.verts.new((xe, yc, zc))
+    cap = [bm.faces.new((e.verts[0], e.verts[1], cv)) for e in ne]
+    bm.normal_update()
+    for f in tube:
+        f[liner] = 1; f.smooth = True
+        c = f.calc_center_median()
+        if f.normal.y * (c.y - yc) + f.normal.z * (c.z - zc) > 0:
+            f.normal_flip()
+    for f in cap:
+        f[liner] = 1
+        if sx * f.normal.x < 0:
+            f.normal_flip()
+    print("ARCH", name, "circle r %.4f cut through %d faces, %d removed, edge %d, well %d + %d" % (
+        Rc, ncut, len(junk), len(edges), len(tube), len(cap)))
+
+
 # --- take the wheels out: the game fits its own at these pivots --------------------
 bpy.ops.object.mode_set(mode="EDIT")
 bm = bmesh.from_edit_mesh(obj.data)
+LINER = bm.faces.layers.int.new("liner") if WHITE else None
+ZC_ALL = sum(w["zc"] for w in wheels.values()) / max(len(wheels), 1)
 for name, w in wheels.items():
     sx, yc, zc, r, outer = w["sx"], w["yc"], w["zc"], w["r"], w["outer"]
+    if WHITE:
+        arch_cut(bm, LINER, name, sx, yc, ZC_ALL, outer)
+        continue
     def cyl(v):
         x, y, z = v.co
         if WHITE:
@@ -592,6 +743,13 @@ if WHITE:
     fuv0 = np.add.reduceat(tuv0, ls0) / lt0[:, None]
     fc0 = bpx[np.clip((fuv0[:, 1] % 1 * ih).astype(int), 0, ih - 1), np.clip((fuv0[:, 0] % 1 * iw).astype(int), 0, iw - 1), :3]
     zmax_ = cent0[:, 2].max()
+    _vc0 = np.empty(len(me.vertices) * 3); me.vertices.foreach_get("co", _vc0); _vc0 = _vc0.reshape(-1, 3)
+    _lv0 = np.empty(len(me.loops), dtype=np.int64); me.loops.foreach_get("vertex_index", _lv0)
+    def samples(f):
+        """Points all over the faces f: corners, edge middles, centre."""
+        a, b, c = (_vc0[_lv0[ls0[f] + k]] for k in range(3))
+        return np.concatenate([cent0[f], a, b, c, (a + b) / 2, (b + c) / 2, (c + a) / 2, (a + b + cent0[f]) / 3,
+                               (b + c + cent0[f]) / 3, (c + a + cent0[f]) / 3])
     dark0 = (fc0.max(1) < WIN_DARK) & (cent0[:, 2] > zmax_ * 0.5)
 
     def grow(m, k):
@@ -715,23 +873,122 @@ if WHITE:
         v_ = g[ij[:, 0], ij[:, 1]]
         return np.where(np.isnan(v_), -1e9, v_)
 
+    SEG = 0.003 if LO else 0.002
+
+    def poly_basis(u, v):
+        return np.stack([u ** i * v ** j for i in range(5) for j in range(5 - i)], 1)
+
+    def fit_surface(p2, h):
+        """The glass as one smooth surface (a quartic), fitted to its paint;
+        what stands off it (wipers, trim) is left out of the fit."""
+        c = p2.mean(0); s_ = p2.std(0) * 2 + 1e-9
+        A = poly_basis(*((p2 - c) / s_).T)
+        keep = np.ones(len(h), dtype=bool)
+        for _ in range(6):
+            coef = np.linalg.lstsq(A[keep], h[keep], rcond=None)[0]
+            r_ = h - A @ coef
+            keep = np.abs(r_) < max(0.0006, 3 * np.median(np.abs(r_[keep])))
+        return dict(c=c.tolist(), s=s_.tolist(), coef=coef.tolist(), rms=float(np.sqrt((r_[keep] ** 2).mean())), used=float(keep.mean()))
+
+    def surf_fit(w, p2):
+        f = w["fit"]
+        return poly_basis(*((p2 - np.array(f["c"])) / np.array(f["s"])).T) @ np.array(f["coef"])
+
+    def edge_dist(p2, pl):
+        d = np.full(len(p2), 1e9); lp = np.vstack([pl, pl[:1]])
+        for i in range(len(pl)):
+            a_, b_ = lp[i], lp[i + 1]; ab = b_ - a_; L2 = max(ab @ ab, 1e-12)
+            t_ = np.clip(((p2 - a_) @ ab) / L2, 0, 1)
+            d = np.minimum(d, np.linalg.norm(p2 - (a_ + t_[:, None] * ab), axis=1))
+        return d
+
+    def polar(poly, c, n=2880):
+        d = poly - c; a = np.arctan2(d[:, 1], d[:, 0]); r = np.hypot(d[:, 0], d[:, 1])
+        o = np.argsort(a)
+        th = -np.pi + (np.arange(n) + 0.5) * 2 * np.pi / n
+        return th, np.interp(th, a[o], r[o], period=2 * np.pi)
+
+    def dp(pts, tol):
+        keep = np.zeros(len(pts), dtype=bool); keep[0] = keep[-1] = True
+        stack = [(0, len(pts) - 1)]
+        while stack:
+            a, b = stack.pop()
+            if b <= a + 1:
+                continue
+            ab = pts[b] - pts[a]; L_ = math.hypot(*ab)
+            sg_ = pts[a + 1:b] - pts[a]
+            d = np.abs(sg_[:, 0] * ab[1] - sg_[:, 1] * ab[0]) / L_ if L_ > 1e-9 else np.hypot(sg_[:, 0], sg_[:, 1])
+            i = int(d.argmax())
+            if d[i] > tol:
+                keep[a + 1 + i] = True; stack += [(a, a + 1 + i), (a + 1 + i, b)]
+        return pts[keep]
+
+    def catmull(P, step):
+        """A smooth closed curve through the points P (centripetal Catmull-Rom)."""
+        n = len(P); out_ = []
+        for i in range(n):
+            p0, p1, p2, p3 = P[i - 1], P[i], P[(i + 1) % n], P[(i + 2) % n]
+            t1 = np.linalg.norm(p1 - p0) ** 0.5; t2 = t1 + np.linalg.norm(p2 - p1) ** 0.5; t3 = t2 + np.linalg.norm(p3 - p2) ** 0.5
+            t = np.linspace(t1, t2, max(2, int(np.linalg.norm(p2 - p1) / step)), endpoint=False)[:, None]
+            A1 = (t1 - t) / t1 * p0 + t / t1 * p1
+            A2 = (t2 - t) / (t2 - t1) * p1 + (t - t1) / (t2 - t1) * p2
+            A3 = (t3 - t) / (t3 - t2) * p2 + (t - t2) / (t3 - t2) * p3
+            B1 = (t2 - t) / t2 * A1 + t / t2 * A2
+            B2 = (t3 - t) / (t3 - t1) * A2 + (t - t1) / (t3 - t1) * A3
+            out_.append((t2 - t) / (t2 - t1) * B1 + (t - t1) / (t2 - t1) * B2)
+        return np.vstack(out_)
+
+    def resample(curve, step):
+        lp = np.vstack([curve, curve[:1]])
+        seg = np.r_[0, np.cumsum(np.linalg.norm(np.diff(lp, axis=0), axis=1))]
+        n = max(8, int(round(seg[-1] / step)))
+        t = np.arange(n) * seg[-1] / n
+        return np.stack([np.interp(t, seg, lp[:, k]) for k in (0, 1)], 1)
+
+    def clean(th, r, c):
+        """The outline as a few points joined by one smooth curve: no wobble."""
+        pts = c + np.stack([r * np.cos(th), r * np.sin(th)], 1)
+        pts = np.roll(pts, -int(r.argmax()), axis=0)
+        key = dp(np.vstack([pts, pts[:1]]), 0.0006)[:-1]
+        return catmull(key, 0.0003), len(key)
+
     WINS = []
-    # Windscreen and rear window, from above: the two biggest patches facing up.
-    cand = np.where(dark0 & (norm0[:, 2] > 0.3) & (np.abs(norm0[:, 1]) < 0.5))[0]
-    cs = comps2d(cent0[cand][:, [0, 1]], open_=3)[:2]
-    for k in sorted(cs, key=lambda k: -cent0[cand[k], 0].mean()):
-        f = cand[k]
-        WINS.append(dict(name="windscreen" if not WINS else "rear window", kind="top", side=0,
-                         poly=outline(cent0[f][:, [0, 1]], open_=6), zmin=cent0[f, 2].min(),
-                         sg=surf_grid(cent0[f][:, [0, 1]], cent0[f, 2])))
-    # The side windows, from the side: the biggest patch on each side.
-    for side in (1, -1):
-        cand = np.where(dark0 & (side * norm0[:, 1] > 0.45) & (side * cent0[:, 1] > 0.02))[0]
-        f = cand[comps2d(cent0[cand][:, [0, 2]])[0]]
-        WINS.append(dict(name="left window" if side > 0 else "right window", kind="side", side=side,
-                         poly=outline(cent0[f][:, [0, 2]]), zmin=cent0[f, 2].min(),
-                         sg=surf_grid(cent0[f][:, [0, 2]], side * cent0[f, 1])))
+    if LO:
+        for w in json.load(open(SHAPE))["wins"]:
+            w["dense"] = np.array(w["dense"]); WINS.append(w)
+    else:
+        # Windscreen and rear window, from above: the two biggest patches facing up.
+        cand = np.where(dark0 & (norm0[:, 2] > 0.3) & (np.abs(norm0[:, 1]) < 0.5))[0]
+        cs = comps2d(cent0[cand][:, [0, 1]], cell=0.002, open_=2)[:2]
+        for k in sorted(cs, key=lambda k: -cent0[cand[k], 0].mean()):
+            f = cand[k]
+            WINS.append(dict(name="windscreen" if not WINS else "rear window", kind="top", side=0,
+                             raw=outline(samples(f)[:, [0, 1]], open_=6), zmin=float(cent0[f, 2].min()),
+                             fit=fit_surface(cent0[f][:, [0, 1]], cent0[f, 2])))
+        # The side windows, from the side: the biggest patch on each side.
+        for side in (1, -1):
+            cand = np.where(dark0 & (side * norm0[:, 1] > 0.45) & (side * cent0[:, 1] > 0.02))[0]
+            f = cand[comps2d(cent0[cand][:, [0, 2]], cell=0.002)[0]]
+            WINS.append(dict(name="left window" if side > 0 else "right window", kind="side", side=side,
+                             raw=outline(samples(f)[:, [0, 2]]), zmin=float(cent0[f, 2].min()),
+                             fit=fit_surface(cent0[f][:, [0, 2]], side * cent0[f, 1])))
+        # Each outline a clean curve; the screens the same left and right, the
+        # two side windows the same as each other.
+        for w in WINS[:2]:
+            c = np.array([w["raw"][:, 0].mean(), 0.0])
+            th, r = polar(w["raw"], c)
+            w["dense"], w["keys"] = clean(th, (r + r[::-1]) / 2, c)
+        c = (WINS[2]["raw"].mean(0) + WINS[3]["raw"].mean(0)) / 2
+        th, rl = polar(WINS[2]["raw"], c); _, rr = polar(WINS[3]["raw"], c)
+        d_, k_ = clean(th, (rl + rr) / 2, c)
+        for w in WINS[2:]:
+            w["dense"], w["keys"] = d_, k_
+        for w in WINS:
+            print("WINDOW", w["name"], "curve through", w["keys"], "points; glass fit rms %.2f mm (%.0f%% of its paint)" % (
+                w["fit"]["rms"] * 1000, w["fit"]["used"] * 100))
+            del w["raw"], w["keys"]
     for w in WINS:
+        w["poly"] = resample(w["dense"], SEG)
         pl = w["poly"]
         print("WINDOW", w["name"], len(pl), "points, %.1f..%.1f x %.1f..%.1f mm" % (
             pl[:, 0].min() * 1000, pl[:, 0].max() * 1000, pl[:, 1].min() * 1000, pl[:, 1].max() * 1000))
@@ -739,88 +996,112 @@ if WHITE:
     def proj(w, c):
         return c[:, [0, 1]] if w["kind"] == "top" else c[:, [0, 2]]
 
-    def windows_of(c, n, with_under=False):
+    def windows_of(c, n, with_under=False, with_id=False):
         """Which faces are window glass (and which lie under the glass)."""
-        g = np.zeros(len(c), dtype=bool); under = np.zeros(len(c), dtype=bool)
-        for w in WINS:
+        g = np.zeros(len(c), dtype=bool); under = np.zeros(len(c), dtype=bool); wid = np.full(len(c), -1)
+        for k, w in enumerate(WINS):
             pl = w["poly"]; p2 = proj(w, c)
             bb = np.where((p2[:, 0] > pl[:, 0].min()) & (p2[:, 0] < pl[:, 0].max())
                           & (p2[:, 1] > pl[:, 1].min()) & (p2[:, 1] < pl[:, 1].max()))[0]
             if w["kind"] == "top":
-                h = c[bb, 2]; ok = (n[bb, 2] > 0.2) & (h > w["zmin"] - 0.002)
-                side_ok = np.ones(len(bb), dtype=bool)
+                h = c[bb, 2]; side_ok = h > w["zmin"] - 0.004; under_ok = np.ones(len(bb), dtype=bool)
             else:
-                h = w["side"] * c[bb, 1]; ok = w["side"] * n[bb, 1] > 0.3
-                side_ok = h > 0.005
+                h = w["side"] * c[bb, 1]; side_ok = h > 0.005; under_ok = side_ok
             ins = in_poly(p2[bb, 0], p2[bb, 1], pl)
-            dh = h - surf_at(w["sg"], p2[bb])
-            # Near the outline (Tripo's window trim, in and out of the glass)
-            # is glass too, so the edge is the cut.
-            edge = np.full(len(bb), 1e9)
-            lp = np.vstack([pl, pl[:1]])
-            for i in range(len(pl)):
-                a_, b_ = lp[i], lp[i + 1]; ab = b_ - a_; L2 = max(ab @ ab, 1e-12)
-                t_ = np.clip(((p2[bb] - a_) @ ab) / L2, 0, 1)
-                edge = np.minimum(edge, np.linalg.norm(p2[bb] - (a_ + t_[:, None] * ab), axis=1))
-            near = (edge < WIN_EDGE) & (dh > -0.012) & (dh < 0.003)
-            g[bb[ins & ((ok & (np.abs(dh) < WIN_TOL)) | near)]] = True
-            under[bb[ins & side_ok & ~near & (dh < -WIN_TOL) & (dh > -0.5)]] = True
+            dh = h - surf_fit(w, p2[bb])
+            edge = edge_dist(p2[bb], pl)
+            # On the glass's surface, or standing on it (wipers), or right at
+            # its edge (Tripo's trim): all glass.
+            facing = (n[bb, 2] > 0.2) if w["kind"] == "top" else (w["side"] * n[bb, 1] > 0.2)
+            is_g = ins & side_ok & (dh < 0.012) & ((dh > -0.0025) | (facing & (dh > -0.008)) | ((edge < WIN_EDGE) & (dh > -0.012)))
+            g[bb[is_g]] = True; wid[bb[is_g]] = k
+            under[bb[ins & under_ok & ~is_g & (dh < 0) & (dh > -0.5)]] = True
+        if with_id:
+            return wid
         return (g, under & ~g) if with_under else g
 
     bm = bmesh.new()
     bm.from_mesh(me)
     bm.faces.ensure_lookup_table()
     ncut = 0
+    NEAR = 0.015 if LO else 0.004
     for w in WINS:
         pl = w["poly"]; p2 = proj(w, cent0)
-        lo2, hi2 = pl.min(0) - 0.004, pl.max(0) + 0.004
+        lo2, hi2 = pl.min(0) - NEAR, pl.max(0) + NEAR
         bb = np.where((p2[:, 0] > lo2[0]) & (p2[:, 0] < hi2[0]) & (p2[:, 1] > lo2[1]) & (p2[:, 1] < hi2[1]))[0]
-        dmin = np.full(len(bb), 1e9)
-        loop_ = np.vstack([pl, pl[:1]])
-        for i in range(len(pl)):
-            a_, b_ = loop_[i], loop_[i + 1]; ab = b_ - a_; L2 = max(ab @ ab, 1e-12)
-            t_ = np.clip(((p2[bb] - a_) @ ab) / L2, 0, 1)
-            dmin = np.minimum(dmin, np.linalg.norm(p2[bb] - (a_ + t_[:, None] * ab), axis=1))
+        dmin = edge_dist(p2[bb], pl)
         bm.faces.ensure_lookup_table()
-        cand = {bm.faces[i] for i in bb[dmin < 0.004]}
+        cand = {bm.faces[i] for i in bb[dmin < NEAR]}
         top = w["kind"] == "top"; side = w["side"]; zmin = w["zmin"]
-        for i in range(len(pl)):
-            (pu, pv), (qu, qv) = loop_[i], loop_[i + 1]
-            du, dv = qu - pu, qv - pv; ln = math.hypot(du, dv)
-            if ln < 1e-6:
-                continue
-            du /= ln; dv /= ln
-            if top:
-                co_, no_ = Vector((pu, pv, 0)), Vector((-dv, du, 0))
-            else:
-                co_, no_ = Vector((pu, 0, pv)), Vector((-dv, 0, du))
-            faces = []
-            for f in cand:
-                if not f.is_valid:
-                    continue
-                c = f.calc_center_median()
-                if top:
-                    if f.normal.z < 0.1 or c.z < zmin - 0.003:
-                        continue
-                    ru, rv = c.x - pu, c.y - pv
-                else:
-                    if side * f.normal.y < 0.2 or side * c.y < 0.005:
-                        continue
-                    ru, rv = c.x - pu, c.z - pv
-                along = ru * du + rv * dv
-                if -0.0015 < along < ln + 0.0015 and abs(-ru * dv + rv * du) < 0.002:
-                    faces.append(f)
-            if not faces:
-                continue
-            geom = list({e for f in faces for e in f.edges}) + faces + list({v for f in faces for v in f.verts})
-            res = bmesh.ops.bisect_plane(bm, geom=geom, plane_co=co_, plane_no=no_, dist=0.000005)
-            for e in res["geom_cut"]:
-                if isinstance(e, bmesh.types.BMEdge):
-                    cand.update(e.link_faces)
-            ncut += len(faces)
+        if top:
+            ok = lambda f: f.normal.z > -0.2 and f.calc_center_median().z > zmin - 0.004
+            ncut += cut_polyline(bm, cand, pl, lambda p, q: (Vector((p[0], p[1], 0)), Vector((-(q[1] - p[1]), q[0] - p[0], 0))),
+                                 lambda co: (co.x, co.y), ok)
+        else:
+            ok = lambda f: side * f.calc_center_median().y > 0.005
+            ncut += cut_polyline(bm, cand, pl, lambda p, q: (Vector((p[0], 0, p[1])), Vector((-(q[1] - p[1]), 0, q[0] - p[0]))),
+                                 lambda co: (co.x, co.z), ok)
     bm.to_mesh(me)
     bm.free()
     me.update()
+    # The glass itself: every window one smooth surface (its fit), blended
+    # into the body over the last 3 mm so the edge stays where it was cut.
+    c1, n1 = face_arrays(me)
+    wid = windows_of(c1, n1, with_id=True)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.faces.ensure_lookup_table()
+    nflat = 0; folded = []
+    for k, w in enumerate(WINS):
+        faces = [bm.faces[i] for i in np.where(wid == k)[0]]
+        verts = list({v for f in faces for v in f.verts})
+        if not verts:
+            continue
+        P = np.array([v.co[:] for v in verts]); p2 = proj(w, P)
+        top = w["kind"] == "top"; side = w["side"]
+        h = P[:, 2] if top else side * P[:, 1]
+        t_ = np.clip(edge_dist(p2, w["poly"]) / 0.003, 0, 1); wg = t_ * t_ * (3 - 2 * t_)
+        tgt = surf_fit(w, p2)
+        wg = np.where(h - tgt > 0.0006, 1.0, wg) # (what stands on the glass, wipers and trim, goes even at the edge)
+        nh = h + wg * (tgt - h)
+        for v, a_ in zip(verts, nh):
+            if top:
+                v.co.z = a_
+            else:
+                v.co.y = side * a_
+        nflat += len(verts)
+        bm.normal_update()
+        for f in faces:
+            if (f.normal.z if top else side * f.normal.y) < 0.05 or f.calc_area() < 1e-11:
+                folded.append(f)
+    # The wipers on the scuttle, just ahead of the windscreen: pressed flat
+    # into the bodywork there (a shell has none).
+    w = WINS[0]; pl = w["poly"]; cx_ = pl[:, 0].mean()
+    bm.verts.ensure_lookup_table(); bm.normal_update()
+    cv_ = [v for v in bm.verts if cx_ < v.co.x < pl[:, 0].max() + 0.02 and abs(v.co.y) < np.abs(pl[:, 1]).max() + 0.004
+           and v.co.z > w["zmin"] - 0.012]
+    P = np.array([v.co[:] for v in cv_]); nz_ = np.array([v.normal.z for v in cv_])
+    d_ = edge_dist(P[:, :2], pl); band = ~in_poly(P[:, 0], P[:, 1], pl) & (d_ < 0.016)
+    fb = fit_surface(P[band & (nz_ > 0.5)][:, :2], P[band & (nz_ > 0.5)][:, 2])
+    f_ = poly_basis(*((P[:, :2] - np.array(fb["c"])) / np.array(fb["s"])).T) @ np.array(fb["coef"])
+    t_ = np.clip(d_ / 0.003, 0, 1); t_ = t_ * t_ * (3 - 2 * t_)
+    tgt = surf_fit(w, P[:, :2]) * (1 - t_) + f_ * t_
+    # (fading out over the band's last 4 mm)
+    fade = np.clip((0.016 - d_) / 0.004, 0, 1)
+    mv = band & (P[:, 2] - tgt > 0.0003) & (P[:, 2] - tgt < 0.012)
+    for i in np.where(mv)[0]:
+        cv_[i].co.z = P[i, 2] + fade[i] * (tgt[i] - P[i, 2])
+    bm.normal_update()
+    mvs = {cv_[i] for i in np.where(mv)[0]}
+    for f in {f for v in mvs for f in v.link_faces}:
+        if f.is_valid and all(v in mvs for v in f.verts) and (f.normal.z < 0.05 or f.calc_area() < 1e-11):
+            folded.append(f)
+    print("WIPERS pressed flat: %d verts (scuttle fit rms %.2f mm)" % (int(mv.sum()), fb["rms"] * 1000))
+    bmesh.ops.delete(bm, geom=list(set(folded)), context="FACES")
+    bm.to_mesh(me)
+    bm.free()
+    me.update()
+    print("GLASS smoothed", nflat, "verts; folded faces removed", len(folded))
     # Tripo flips some faces up top (its material shows both sides): a face
     # facing down with nothing above it is turned up.
     from mathutils.bvhtree import BVHTree
@@ -865,6 +1146,11 @@ lt = np.empty(nf, dtype=np.int64); me.polygons.foreach_get("loop_total", lt)
 lface = np.repeat(np.arange(nf), lt)
 lco = vco[lv]
 lo, hi = vco.min(0), vco.max(0)
+if WHITE and LO: # the detailed model's box, so the layout is the same to the pixel
+    _sh = json.load(open(SHAPE)); lo, hi = np.array(_sh["lo"]), np.array(_sh["hi"])
+elif WHITE:
+    json.dump({"lo": lo.tolist(), "hi": hi.tolist(), "wins": [dict(name=w["name"], kind=w["kind"], side=w["side"],
+        zmin=w["zmin"], fit=w["fit"], dense=w["dense"].tolist()) for w in WINS]}, open(SHAPE, "w"))
 L, W, H = hi - lo
 print("BOX", lo, hi)
 
@@ -905,12 +1191,50 @@ def project(view, p):
 # dark grey material instead.
 ax = np.argmax(np.abs(norm), 1)
 sg = np.sign(norm[np.arange(nf), ax])
-cls = np.full(nf, "grey", dtype=object)
-cls[(ax == 0) & (sg > 0)] = "front"
-cls[(ax == 0) & (sg < 0)] = "rear"
-cls[(ax == 1) & (sg > 0) & (cent[:, 1] > 0)] = "left"
-cls[(ax == 1) & (sg < 0) & (cent[:, 1] < 0)] = "right"
-cls[(ax == 2) & (sg > 0)] = "top"
+def _views_of(nn):
+    a_ = np.argmax(np.abs(nn), 1); s_ = np.sign(nn[np.arange(nf), a_])
+    c_ = np.full(nf, "grey", dtype=object)
+    c_[(a_ == 0) & (s_ > 0)] = "front"
+    c_[(a_ == 0) & (s_ < 0)] = "rear"
+    c_[(a_ == 1) & (s_ > 0) & (cent[:, 1] > 0)] = "left"
+    c_[(a_ == 1) & (s_ < 0) & (cent[:, 1] < 0)] = "right"
+    c_[(a_ == 2) & (s_ > 0)] = "top"
+    return c_
+cls = _views_of(norm)
+if WHITE:
+    # The views' edges: drawn where the body turns from one to the next as a
+    # whole, not face by face (which leaves them ragged, with specks either side).
+    _le = np.empty(len(me.loops), dtype=np.int64); me.loops.foreach_get("edge_index", _le)
+    _o = np.argsort(_le, kind="stable"); _e = _le[_o]; _f = lface[_o]
+    _p = np.where(_e[1:] == _e[:-1])[0]
+    fa, fb = _f[_p], _f[_p + 1]
+    _ar = np.empty(nf); me.polygons.foreach_get("area", _ar)
+    nsm = norm * _ar[:, None]
+    for _ in range(6 if LO else 22):
+        acc_ = nsm.copy()
+        np.add.at(acc_, fa, nsm[fb]); np.add.at(acc_, fb, nsm[fa])
+        nsm = acc_ / np.maximum(np.linalg.norm(acc_, axis=1, keepdims=True), 1e-20) * _ar[:, None]
+    nsm /= np.maximum(np.linalg.norm(nsm, axis=1, keepdims=True), 1e-20)
+    VN = {"front": (1, 0, 0), "rear": (-1, 0, 0), "left": (0, 1, 0), "right": (0, -1, 0), "top": (0, 0, 1)}
+    names_ = list(VN); vn_ = np.array([VN[k] for k in names_], dtype=float)
+    c2 = _views_of(nsm)
+    i2 = np.array([names_.index(c_) if c_ in VN else -1 for c_ in c2])
+    # (a face has to face its view enough to be painted from it)
+    facing_ = np.where(i2 >= 0, (norm * vn_[np.maximum(i2, 0)]).sum(1), 1.0)
+    okv = (cls != "grey") & (c2 != "grey") & (facing_ > 0.25)
+    cls[okv] = c2[okv]
+    for _ in range(3): # and no specks: a face takes the view most of its neighbours have
+        ci = np.array([names_.index(c_) if c_ in VN else -1 for c_ in cls])
+        cnt = np.zeros((nf, 5))
+        m_ = ci[fb] >= 0; np.add.at(cnt, (fa[m_], ci[fb][m_]), _ar[fb][m_])
+        m_ = ci[fa] >= 0; np.add.at(cnt, (fb[m_], ci[fa][m_]), _ar[fa][m_])
+        own = np.where(ci >= 0, cnt[np.arange(nf), np.maximum(ci, 0)], 0)
+        best = cnt.argmax(1)
+        sw = (ci >= 0) & (cnt.max(1) > own * 1.01 + 1e-12) & ((norm * vn_[best]).sum(1) > 0.25)
+        sw &= ~(((best == 2 + 1) & (cent[:, 1] < 0)) | ((best == 2) & (cent[:, 1] < 0))) if False else True
+        sw &= ~((best == names_.index("left")) & (cent[:, 1] <= 0)) & ~((best == names_.index("right")) & (cent[:, 1] >= 0))
+        cls[sw] = np.array(names_, dtype=object)[best[sw]]
+    print("VIEWS smoothed; faces moved to another view", int((cls != _views_of(norm)).sum()))
 if "liner" in me.attributes: # the new arches' liners
     _ln = np.zeros(nf, dtype=np.int32); me.attributes["liner"].data.foreach_get("value", _ln)
     cls[_ln == 1] = "grey"
@@ -934,30 +1258,7 @@ if WHITE: # whatever is under the glass is dark (seen through it)
         _p2 = proj(w, cent[_ii])
         _in[_ii[in_poly(_p2[:, 0], _p2[:, 1], w["poly"])]] = False
     cls[_in] = "top"
-    # The wipers (Tripo's dark paint, just ahead of the windscreen) stay dark.
-    _ws = WINS[0]["poly"]
-    _lsw = np.empty(nf, dtype=np.int64); me.polygons.foreach_get("loop_start", _lsw)
-    _tuvw = np.empty(len(me.loops) * 2); me.uv_layers["Tripo"].data.foreach_get("uv", _tuvw); _tuvw = _tuvw.reshape(-1, 2)
-    _fuvw = np.add.reduceat(_tuvw, _lsw) / lt[:, None]
-    _fcw = bpx[np.clip((_fuvw[:, 1] % 1 * ih).astype(int), 0, ih - 1), np.clip((_fuvw[:, 0] % 1 * iw).astype(int), 0, iw - 1), :3]
-    _wip = ((_fcw.max(1) < WIN_DARK) & ~_g & (cent[:, 0] > _ws[:, 0].max() - 0.02) & (cent[:, 0] < _ws[:, 0].max() + 0.006)
-            & (np.abs(cent[:, 1]) < np.abs(_ws[:, 1]).max()) & (cent[:, 2] > 0.06))
-    _wi = np.where(_wip)[0]
-    _dw = np.full(len(_wi), 1e9); _lp = np.vstack([_ws, _ws[:1]])
-    for i in range(len(_ws)): # (only right at the glass's edge)
-        a_, b_ = _lp[i], _lp[i + 1]; ab = b_ - a_; L2 = max(ab @ ab, 1e-12)
-        t_ = np.clip(((cent[_wi, :2] - a_) @ ab) / L2, 0, 1)
-        _dw = np.minimum(_dw, np.linalg.norm(cent[_wi, :2] - (a_ + t_[:, None] * ab), axis=1))
-    _wip[_wi[(_dw > 0.004) & ~in_poly(cent[_wi, 0], cent[_wi, 1], _ws)]] = False
-    # (and anything else painted dark inside a window: the pillar strip, trim)
-    for w in WINS:
-        _p2 = proj(w, cent)
-        _cw = np.where((_fcw.max(1) < WIN_DARK) & ~_g & (cent[:, 2] > 0.05))[0]
-        if w["kind"] == "side":
-            _cw = _cw[w["side"] * cent[_cw, 1] > 0.005]
-        _wip[_cw[in_poly(_p2[_cw, 0], _p2[_cw, 1], w["poly"])]] = True
-    _g &= ~_wip
-    cls[_wip] = "grey"
+    _wip = np.zeros(nf, dtype=bool) # (no wipers: the glass is one smooth surface)
     # Just outside a window's edge nothing is dark: bodywork, painted from the
     # view it faces most (never the inside of the car).
     _out = np.zeros(nf, dtype=bool)
@@ -1000,14 +1301,180 @@ if WHITE: # whatever is under the glass is dark (seen through it)
         np.savez(out + "/debug.npz", cent=cent, norm=norm, under=_under, wip=_wip, inn=_in, glass=_g,
                  cls=np.array([str(c_) for c_ in cls]), **{"poly_%d" % i: w["poly"] for i, w in enumerate(WINS)})
     print("CABIN inner sides painted", int(_in.sum()), "; wipers dark", int(_wip.sum()))
+if WHITE:
+    # Inside the cabin (its floor and whatever else lies well under the roof
+    # and the glass) nothing is painted: a shell is hollow there.
+    _x0 = min(w["poly"][:, 0].min() for w in WINS if w["kind"] == "top") + 0.004
+    _x1 = max(w["poly"][:, 0].max() for w in WINS if w["kind"] == "top") - 0.004
+    _hw = max(np.abs(w["poly"][:, 1]).max() for w in WINS if w["kind"] == "top") + 0.006
+    _c = 0.002
+    _tl = np.isin(lface, np.where((cls == "top") | _g)[0])
+    _gi = ((lco[_tl, 0] - lo[0]) / _c).astype(int); _gj = ((lco[_tl, 1] - lo[1]) / _c).astype(int)
+    _roof = np.full((_gi.max() + 3, _gj.max() + 3), -1e9)
+    np.maximum.at(_roof, (_gi, _gj), lco[_tl, 2])
+    _ci = np.clip(((cent[:, 0] - lo[0]) / _c).astype(int), 0, _roof.shape[0] - 1)
+    _cj = np.clip(((cent[:, 1] - lo[1]) / _c).astype(int), 0, _roof.shape[1] - 1)
+    _floor = ((cls != "grey") & ~_g & (cent[:, 0] > _x0) & (cent[:, 0] < _x1) & (np.abs(cent[:, 1]) < _hw)
+              & (cent[:, 2] < _roof[_ci, _cj] - 0.012))
+    cls[_floor] = "grey"
+    print("CABIN floor and fittings dark", int(_floor.sum()))
 grey = cls == "grey"
 print("GREY faces", int(grey.sum()))
+
+if WHITE:
+    # --- the white shell's sheet is in panels like a full-size racing sim's
+    # skin: each side with its pillars (a plain side view), the bonnet, roof and
+    # boot (plain top views), the two bumpers, the wing. The panels' edges are
+    # cut into the mesh here, the same on the detailed and the game model;
+    # tools/unwrap_shell.py then lays the panels out.
+    _pm = (~grey)[fa] & (~grey)[fb]
+    _a, _b = fa[_pm], fb[_pm]
+    _lab = np.arange(nf)
+    while True: # the painted faces' connected parts
+        _new = _lab.copy(); np.minimum.at(_new, _a, _lab[_b]); np.minimum.at(_new, _b, _lab[_a]); _new = _new[_new]
+        if (_new == _lab).all():
+            break
+        _lab = _new
+    _main = np.bincount(_lab, weights=np.where(grey, 0.0, _ar), minlength=nf).argmax()
+    _code = np.where(grey, 0, np.where(_lab == _main, 2, 1)).astype(np.int32)
+    _pj = os.path.join(os.path.dirname(SHAPE), "panels.json")
+    if LO:
+        PANELS = json.load(open(_pj))
+    else:
+        _ws = _g & (np.abs(cent[:, 1]) < 0.03) & (_code == 2)
+        PANELS = dict(XF=0.208, XS=float(cent[_ws & (cent[:, 0] > 0), 0].max()) + 0.004,
+                      XR=-0.168, XK=float(cent[_ws & (cent[:, 0] < 0), 0].min()) - 0.004)
+        json.dump(PANELS, open(_pj, "w"))
+    print("PANELS", PANELS)
+    XF, XS, XR, XK = (PANELS[k] for k in ("XF", "XS", "XR", "XK"))
+    # Side or top: where the body turns from one to the other (SIDE_K: a face
+    # counts as side once it leans more than about 27 degrees from flat, so a
+    # side panel is all of the car's side, shoulders and pillars included).
+    # A number at each corner, above zero on the side; the edge between is cut
+    # into the mesh where it passes zero. The game model reads the detailed
+    # model's numbers, so both get the same edge.
+    SIDE_K = 0.5
+    _mainf = _code == 2
+    _mv = np.zeros(len(vco), dtype=bool); _mv[lv[_mainf[lface]]] = True
+    _sf = os.path.join(os.path.dirname(SHAPE), "sidefield.npz")
+    if LO:
+        from mathutils import kdtree as _kd
+        _h = np.load(_sf)
+        _tree = _kd.KDTree(len(_h["V"]))
+        for _i, _c in enumerate(_h["V"]):
+            _tree.insert(_c, _i)
+        _tree.balance()
+        _sv = np.zeros(len(vco))
+        for _i in np.where(_mv)[0]:
+            _sv[_i] = _h["s"][_tree.find(vco[_i])[1]]
+    else:
+        _pm2 = _mainf[fa] & _mainf[fb]
+        _a2, _b2 = fa[_pm2], fb[_pm2]
+        _sm = norm * _ar[:, None]
+        for _ in range(20):
+            _acc = _sm.copy(); np.add.at(_acc, _a2, _sm[_b2]); np.add.at(_acc, _b2, _sm[_a2])
+            _sm = _acc / np.maximum(np.linalg.norm(_acc, axis=1, keepdims=True), 1e-20) * _ar[:, None]
+        _sm = _sm / np.maximum(np.linalg.norm(_sm, axis=1, keepdims=True), 1e-20)
+        _s = np.abs(_sm[:, 1]) - SIDE_K * _sm[:, 2]
+        _side = (_s > 0) & _mainf
+        def _parts_of(mask):
+            k = mask[_a2] & mask[_b2]
+            a, b = _a2[k], _b2[k]
+            lab = np.arange(nf)
+            while True:
+                new = lab.copy(); np.minimum.at(new, a, lab[b]); np.minimum.at(new, b, lab[a]); new = new[new]
+                if (new == lab).all():
+                    return lab
+                lab = new
+        for _ in range(3): # no islands: small or middle-of-the-car steep bits are top, small flat bits are side
+            _l = _parts_of(_side)
+            _pa = np.bincount(_l, weights=_ar * _side, minlength=nf)
+            _py = np.bincount(_l, weights=_ar * _side * np.abs(cent[:, 1]), minlength=nf) / np.maximum(_pa, 1e-12)
+            _side &= ((_pa > 0.0004) & (_py > 0.045))[_l]
+            _top = _mainf & ~_side
+            _l = _parts_of(_top)
+            _pa = np.bincount(_l, weights=_ar * _top, minlength=nf)
+            _side |= _top & (_pa < 0.004)[_l]
+        _ml = _mainf[lface]
+        _w = np.bincount(lv[_ml], weights=_ar[lface[_ml]], minlength=len(vco))
+        _sv = np.bincount(lv[_ml], weights=(_ar * _s)[lface[_ml]], minlength=len(vco)) / np.maximum(_w, 1e-20)
+        _ns = np.bincount(lv[_ml], weights=_side[lface[_ml]].astype(float), minlength=len(vco))
+        _nt = np.bincount(lv[_ml], minlength=len(vco)) - _ns
+        _sv = np.where((_nt == 0) & (_sv <= 0), 0.02, np.where((_ns == 0) & (_sv >= 0), -0.02, _sv))
+        np.savez(_sf, V=vco[_mv].astype(np.float32), s=_sv[_mv].astype(np.float32))
+        print("SIDE faces", int(_side.sum()), "TOP faces", int((_mainf & ~_side).sum()))
+    me.attributes.new("sv", "FLOAT", "POINT").data.foreach_set("value", _sv.astype(np.float32))
+    me.attributes.new("uw", "INT", "FACE").data.foreach_set("value", _code)
+    me.attributes.new("gl", "INT", "FACE").data.foreach_set("value", _g.astype(np.int32))
+    bm = bmesh.new(); bm.from_mesh(me)
+    _L = bm.faces.layers.int["uw"]
+    _SV = bm.verts.layers.float["sv"]
+    for v in bm.verts:
+        v.tag = False
+    _es = [e for e in bm.edges if (e.verts[0][_SV] > 0) != (e.verts[1][_SV] > 0) and any(f[_L] == 2 for f in e.link_faces)]
+    for e in _es:
+        a, b = e.verts
+        t = a[_SV] / (a[_SV] - b[_SV])
+        _, nv = bmesh.utils.edge_split(e, a, min(max(t, 0.02), 0.98))
+        nv[_SV] = 0.0; nv.tag = True
+    _nsp = 0
+    for f in [f for f in bm.faces if f[_L] == 2]:
+        tv = [v for v in f.verts if v.tag]
+        if len(tv) == 2 and not any(tv[1] in e.verts for e in tv[0].link_edges):
+            bmesh.utils.face_split(f, tv[0], tv[1]); _nsp += 1
+    for f in bm.faces: # 2 side, 3 top
+        if f[_L] == 2:
+            q = [v[_SV] for v in f.verts if not v.tag]
+            f[_L] = 2 if (sum(q) / len(q) if q else 0.0) > 0 else 3
+    print("PANEL side/top edge: cut", len(_es), "edges,", _nsp, "faces")
+    def plane_cut(axis, val, ok, codes=(2, 3)):
+        fs = []
+        for f in bm.faces:
+            if f[_L] not in codes:
+                continue
+            cs = [v.co[axis] for v in f.verts]
+            if min(cs) < val - 1e-6 and max(cs) > val + 1e-6 and ok(f.calc_center_median()):
+                fs.append(f)
+        geom = list({e for f in fs for e in f.edges}) + list({v for f in fs for v in f.verts}) + fs
+        no = Vector((1, 0, 0)) if axis == 0 else Vector((0, 1, 0))
+        bmesh.ops.bisect_plane(bm, geom=geom, dist=1e-7, plane_co=no * val, plane_no=no, clear_inner=False, clear_outer=False)
+        print("PANEL cut", "xy"[axis], round(val, 4), len(fs), "faces")
+    _m = 0.004
+    plane_cut(0, XF, lambda c: True)
+    plane_cut(0, XR, lambda c: True)
+    plane_cut(0, XS, lambda c: True, codes=(3,))
+    plane_cut(0, XK, lambda c: True, codes=(3,))
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+    bm.to_mesh(me); bm.free(); me.update()
+    nf = len(me.polygons)
+    cent = np.empty(nf * 3); me.polygons.foreach_get("center", cent); cent = cent.reshape(-1, 3)
+    norm = np.empty(nf * 3); me.polygons.foreach_get("normal", norm); norm = norm.reshape(-1, 3)
+    vco = np.empty(len(me.vertices) * 3); me.vertices.foreach_get("co", vco); vco = vco.reshape(-1, 3)
+    lv = np.empty(len(me.loops), dtype=np.int64); me.loops.foreach_get("vertex_index", lv)
+    ls = np.empty(nf, dtype=np.int64); me.polygons.foreach_get("loop_start", ls)
+    lt = np.empty(nf, dtype=np.int64); me.polygons.foreach_get("loop_total", lt)
+    assert (lt == 3).all()
+    lface = np.repeat(np.arange(nf), lt)
+    lco = vco[lv]
+    _code = np.zeros(nf, dtype=np.int32); me.attributes["uw"].data.foreach_get("value", _code)
+    _gi = np.zeros(nf, dtype=np.int32); me.attributes["gl"].data.foreach_get("value", _gi)
+    me.attributes.remove(me.attributes["uw"]); me.attributes.remove(me.attributes["gl"]); me.attributes.remove(me.attributes["sv"])
+    _g = _gi > 0
+    grey = _code == 0
+    cls = np.where(grey, "grey", "paint").astype(object)
+    _mb = _code >= 2
+    # 1 left side, 7 right side, 2 bonnet, 6 roof, 3 boot, 4 and 5 the bumpers
+    piece = np.where(_code == 2, np.where(cent[:, 1] > 0, 1, 7), 0)
+    piece[_code == 3] = np.where(cent[_code == 3, 0] > XS, 2, np.where(cent[_code == 3, 0] < XK, 3, 6))
+    piece[_mb & (cent[:, 0] > XF)] = 4
+    piece[_mb & (cent[:, 0] < XR)] = 5
+    print("PANELS faces", np.bincount(piece[~grey], minlength=8))
 
 # A face behind another in the same view (the boot under the wing) shares the
 # paint of the one in front. Only the front ones are baked from Tripo's paint.
 CELL = 0.0015
 behind = np.zeros(nf, dtype=bool)
-for view in views:
+for view in ([] if WHITE else views):
     f = np.where(cls == view)[0]
     lm = np.isin(lface, f)
     pu, pv, d = project(view, lco[lm])
@@ -1028,6 +1495,23 @@ for view, (ox, oy, w, h) in views.items():
     pu, pv, _ = project(view, lco[lm])
     uv[lm, 0] = (ox + pu * S) / TEX_HI
     uv[lm, 1] = 1 - (oy + pv * S) / TEX_HI
+if WHITE:
+    import subprocess
+    _pf = np.where(~grey)[0]
+    _li = ls[_pf][:, None] + np.arange(3)
+    _t = out + "/template/"
+    np.savez(_t + "unwrap_in.npz", V=vco, T=lv[_li], piece=piece[_pf])
+    _tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "unwrap_shell.py")
+    if LO:
+        _cmd = [PYEXE, _tool, "transfer", _t + "unwrap_in.npz", _t + "unwrap_uv.npz", os.path.join(os.path.dirname(SHAPE), "unwrap.npz")]
+    else:
+        _cmd = [PYEXE, _tool, "unwrap", _t + "unwrap_in.npz", _t + "unwrap.npz", _t + "layout.json"]
+    print("UNWRAP", " ".join(_cmd)); sys.stdout.flush()
+    subprocess.run(_cmd, check=True)
+    _r = np.load(_t + ("unwrap_uv.npz" if LO else "unwrap.npz"))["UV"]
+    uv[_li.ravel(), 0] = _r[..., 0].ravel()
+    uv[_li.ravel(), 1] = 1 - _r[..., 1].ravel()
+    os.remove(_t + "unwrap_in.npz")
 me.uv_layers["Livery"].data.foreach_set("uv", uv.ravel())
 # The windows (cut in above): their own tinted see-through material.
 glass = (_g if WHITE else windows_of(cent, norm)) & ~grey
@@ -1038,8 +1522,9 @@ me.polygons.foreach_set("material_index", mat_index)
 ga = me.attributes.new("glassf", "FLOAT", "FACE")
 ga.data.foreach_set("value", glass.astype(np.float32))
 
-layout = {"size": TEX_HI, "views": {k: [round(v, 1) for v in b] for k, b in views.items()}}
-json.dump(layout, open(out + "/template/layout.json", "w"), indent=1)
+if not WHITE:
+    layout = {"size": TEX_HI, "views": {k: [round(v, 1) for v in b] for k, b in views.items()}}
+    json.dump(layout, open(out + "/template/layout.json", "w"), indent=1)
 
 # --- bake Tripo's maps across to the new layout ------------------------------------
 scene = bpy.context.scene
@@ -1171,6 +1656,7 @@ def blur(a, sigma):
 # Tripo's dark window paint round the windows (ragged): filled from the body
 # round it, in the stock paint.
 raw = bake_mask(TEX_HI)
+np.save(out + "/template/glass_mask.npy", raw.astype(np.float16))
 bp = np.array(new_base.pixels[:], dtype=np.float32).reshape(TEX_HI, TEX_HI, 4)
 stray = (blur(raw, 6.0) > 0.02) & (raw < 0.5) & (bp[:, :, :3].max(2) < 0.22)
 keep = (~stray & (raw < 0.5)).astype(np.float32)
@@ -1198,7 +1684,6 @@ WHITE_COLOURS = {"blaze": (0.11, 0.36, 0.86), "venom": (0.28, 0.78, 0.16), "scar
 if WHITE:
     bpx_ = np.array(new_base.pixels[:], dtype=np.float32).reshape(-1, 4)
     white_px = bpx_.copy()
-    bpx_[:, :3] = tint(bpx_[:, :3], WHITE_COLOURS["blaze"])
     new_base.pixels.foreach_set(bpx_.ravel())
 print("GLASS faces see-through", int((mat_index == 2).sum()))
 
@@ -1225,7 +1710,7 @@ glass_mat.use_nodes = True
 gb = [n for n in glass_mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"][0]
 gb.inputs["Base Color"].default_value = (0.012, 0.016, 0.02, 1)
 gb.inputs["Roughness"].default_value = 0.04
-gb.inputs["Alpha"].default_value = 0.72
+gb.inputs["Alpha"].default_value = 0.84
 if hasattr(glass_mat, "surface_render_method"):
     glass_mat.surface_render_method = "BLENDED"
 else:
@@ -1315,6 +1800,17 @@ def export(path, quality):
 
 _mi = np.empty(len(obj.data.polygons), dtype=np.int32); obj.data.polygons.foreach_get("material_index", _mi)
 print("MATS", [m.name for m in obj.data.materials], np.bincount(_mi))
+if WHITE:
+    # (the game model is a second run with --lo; the stock liveries and the
+    # templates are made by tools/make_livery_template.py)
+    if LO:
+        for img in (new_base, new_rm, new_normal):
+            img.scale(TEX_LO, TEX_LO)
+        export(out + "/touring_car.glb", 88)
+    else:
+        export(out + "/touring_car_hi.glb", 90)
+    print("DONE")
+    sys.exit(0)
 export(out + "/touring_car_hi.glb", 90)
 
 # --- the game model: fewer faces, 2048 maps ---------------------------------------

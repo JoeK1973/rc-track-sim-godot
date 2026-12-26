@@ -3,7 +3,7 @@ extends SceneTree
 const People = preload("res://scripts/people.gd")
 const OutdoorTrack = preload("res://scripts/outdoor_track.gd")
 ## Marshals at each outdoor track, and which sit (from 1).
-const MARSHALS := {"adur": [10, []], "stafford": [7, []], "eastbourne": [10, []], "ulster": [5, []], "bedworth": [10, []], "carlisle": [6, []], "craigavon": [6, []], "aldershot": [10, [7, 8, 9, 10]], "mendip": [10, [10]], "wlrc": [9, [9]], "ashby": [10, []], "cmcc": [10, []], "crystal_palace": [10, []], "cotswold": [10, [4, 5, 6, 8]],
+const MARSHALS := {"adur": [10, []], "stafford": [7, []], "eastbourne": [10, []], "ulster": [5, []], "bedworth": [10, []], "carlisle": [6, []], "craigavon": [6, []], "brookland": [6, []], "aldershot": [10, [7, 8, 9, 10]], "mendip": [10, [10]], "wlrc": [9, [9]], "ashby": [10, []], "cmcc": [10, []], "crystal_palace": [10, []], "cotswold": [10, [4, 5, 6, 8]],
 	"snetterton": [10, [1, 2]], "tibshelf": [8, [4, 5]]}
 var fails := 0
 

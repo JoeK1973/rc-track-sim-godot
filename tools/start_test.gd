@@ -28,6 +28,7 @@ const STARTS := {
 	"bedworth": [10, false, 3.43],
 	"carlisle": [10, true, 0.0],
 	"craigavon": [10, false, 0.0],
+	"brookland": [10, true, 0.0],
 }
 
 var failed := 0

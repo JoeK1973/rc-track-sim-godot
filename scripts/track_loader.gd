@@ -17,7 +17,7 @@ const ViewPoints = preload("res://scripts/view_points.gd")
 const TrackGeometry = preload("res://scripts/track_geometry.gd")
 const ArcPiece = preload("res://scripts/arc_piece.gd")
 ## Outdoor tracks that come with the sim (their track.json files).
-const BUILT_IN_OUTDOOR := ["res://tracks/tibshelf/track.json", "res://tracks/ashby/track.json", "res://tracks/cmcc/track.json", "res://tracks/crystal_palace/track.json", "res://tracks/snetterton/track.json", "res://tracks/cotswold/track.json", "res://tracks/aldershot/track.json", "res://tracks/mendip/track.json", "res://tracks/wlrc/track.json", "res://tracks/adur/track.json", "res://tracks/stafford/track.json", "res://tracks/eastbourne/track.json", "res://tracks/ulster/track.json", "res://tracks/bedworth/track.json", "res://tracks/carlisle/track.json", "res://tracks/craigavon/track.json"]
+const BUILT_IN_OUTDOOR := ["res://tracks/tibshelf/track.json", "res://tracks/ashby/track.json", "res://tracks/cmcc/track.json", "res://tracks/crystal_palace/track.json", "res://tracks/snetterton/track.json", "res://tracks/cotswold/track.json", "res://tracks/aldershot/track.json", "res://tracks/mendip/track.json", "res://tracks/wlrc/track.json", "res://tracks/adur/track.json", "res://tracks/stafford/track.json", "res://tracks/eastbourne/track.json", "res://tracks/ulster/track.json", "res://tracks/bedworth/track.json", "res://tracks/carlisle/track.json", "res://tracks/craigavon/track.json", "res://tracks/brookland/track.json"]
 
 
 ## The built-in outdoor tracks, as track entries (missing ones left out),
